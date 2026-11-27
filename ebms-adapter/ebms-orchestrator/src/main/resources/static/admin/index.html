@@ -228,6 +228,7 @@
     </div>
   </div>
 
+  <script src="own-party.js"></script>
   <script>
     // ═══════════════════════════ Tabs ═══════════════════════════════════════
     const tabBerichtenBtn = document.getElementById('tabBerichtenBtn');
@@ -567,46 +568,79 @@
       `;
     }
 
-    function renderNetworkMap(parsed, connectivityEnabled = false) {
+    let networkMapRenderToken = 0;
+
+    function connectivityRow(sender, receiver, idx, cpaId, enabled, disabledTitle) {
+      return `
+        <div class="flex items-center gap-4 flex-wrap">
+          ${partyNode(sender, 'sender-' + idx)}
+          <div class="flex w-full flex-col items-center gap-2 px-2 sm:w-auto sm:min-w-[220px]"
+            data-testid="connectivity-control-${idx}">
+            <span class="text-xs text-slate-500">ebMS 2.0</span>
+            <div id="connectivityArrow-${idx}" class="flex items-center text-emerald-500 transition-colors">
+              <span class="connectivity-line w-8 h-px bg-emerald-500/60 transition-colors"></span>
+              <span class="mx-1">➔</span>
+              <span class="connectivity-line w-8 h-px bg-emerald-500/60 transition-colors"></span>
+            </div>
+            <button type="button" data-testid="connectivity-test-${idx}"
+              data-control-index="${idx}"
+              data-cpa-id="${encodeURIComponent(cpaId)}"
+              data-from-party-id="${encodeURIComponent(sender.oin)}"
+              data-to-party-id="${encodeURIComponent(receiver.oin)}"
+              onclick="testConnectivity(this)"
+              ${enabled ? '' : `disabled title="${escapeHtml(disabledTitle)}"`}
+              class="min-w-[150px] px-3 py-1.5 rounded-md border border-slate-700 text-xs text-slate-300 hover:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed transition-colors">
+              Ping Partner
+            </button>
+            <p id="connectivityResult-${idx}" data-testid="connectivity-result-${idx}"
+              class="hidden max-w-[260px] text-center text-xs break-words"></p>
+          </div>
+          ${partyNode(receiver, 'receiver-' + idx)}
+        </div>`;
+    }
+
+    /**
+     * Toont de partijen met de eigen organisatie links (verzender) en de ketenpartner(s) rechts.
+     * Bij een opgeslagen CPA bepaalt de server wie "eigen" is (/own-party); zonder eenduidige
+     * uitkomst is pingen geblokkeerd. Een preview (niet opgeslagen) kan niet pingen.
+     */
+    async function renderNetworkMap(parsed, connectivityEnabled = false) {
       const container = document.getElementById('cpaNetworkMap');
+      const token = ++networkMapRenderToken;
       if (!parsed.parties.length) {
         container.innerHTML = '<p class="text-slate-600">Geen partijen gevonden in deze CPA.</p>';
         return;
       }
-      const [sender, ...receivers] = parsed.parties;
-      const targets = receivers.length ? receivers : [sender];
 
-      container.innerHTML = `
-        <div class="flex flex-col gap-6">
-          ${targets.map((receiver, idx) => `
-            <div class="flex items-center gap-4 flex-wrap">
-              ${partyNode(sender, 'sender-' + idx)}
-              <div class="flex w-full flex-col items-center gap-2 px-2 sm:w-auto sm:min-w-[220px]"
-                data-testid="connectivity-control-${idx}">
-                <span class="text-xs text-slate-500">ebMS 2.0</span>
-                <div id="connectivityArrow-${idx}" class="flex items-center text-emerald-500 transition-colors">
-                  <span class="connectivity-line w-8 h-px bg-emerald-500/60 transition-colors"></span>
-                  <span class="mx-1">➔</span>
-                  <span class="connectivity-line w-8 h-px bg-emerald-500/60 transition-colors"></span>
-                </div>
-                <button type="button" data-testid="connectivity-test-${idx}"
-                  data-control-index="${idx}"
-                  data-cpa-id="${encodeURIComponent(parsed.cpaId)}"
-                  data-from-party-id="${encodeURIComponent(sender.oin)}"
-                  data-to-party-id="${encodeURIComponent(receiver.oin)}"
-                  onclick="testConnectivity(this)"
-                  ${connectivityEnabled ? '' : 'disabled title="Sla de CPA eerst op"'}
-                  class="min-w-[150px] px-3 py-1.5 rounded-md border border-slate-700 text-xs text-slate-300 hover:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed transition-colors">
-                  Ping Partner
-                </button>
-                <p id="connectivityResult-${idx}" data-testid="connectivity-result-${idx}"
-                  class="hidden max-w-[260px] text-center text-xs break-words"></p>
-              </div>
-              ${partyNode(receiver, 'receiver-' + idx)}
+      if (!connectivityEnabled) {
+        const [first, ...others] = parsed.parties;
+        container.innerHTML = `<div class="flex flex-col gap-6">${
+          (others.length ? others : [first]).map((receiver, idx) =>
+            connectivityRow(first, receiver, idx, parsed.cpaId, false, 'Sla de CPA eerst op')).join('')}</div>`;
+        return;
+      }
+
+      container.innerHTML = '<p class="text-slate-500 text-sm" data-testid="own-party-loading">Eigen partij bepalen...</p>';
+      const { ownParty, error } = await OwnParty.fetchOwnParty(parsed.cpaId, fetch);
+      if (token !== networkMapRenderToken) return; // er is intussen een andere CPA getoond
+
+      const oriented = OwnParty.orientParties(parsed.parties, ownParty);
+      if (error || oriented.blocked) {
+        const message = error || oriented.message;
+        container.innerHTML = `
+          <div class="flex flex-col gap-4">
+            <p class="rounded-md border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm text-red-400"
+              data-testid="connectivity-blocked">Ping niet mogelijk: ${escapeHtml(message)}</p>
+            <div class="flex flex-wrap gap-4">
+              ${parsed.parties.map((p, i) => partyNode(p, 'party-' + i)).join('')}
             </div>
-          `).join('')}
-        </div>
-      `;
+          </div>`;
+        return;
+      }
+
+      container.innerHTML = `<div class="flex flex-col gap-6">${
+        oriented.receivers.map((receiver, idx) =>
+          connectivityRow(oriented.sender, receiver, idx, parsed.cpaId, true, '')).join('')}</div>`;
     }
 
     function setConnectivityState(index, state, message = '') {
