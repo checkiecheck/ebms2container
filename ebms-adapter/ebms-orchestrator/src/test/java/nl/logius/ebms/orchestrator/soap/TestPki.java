@@ -26,18 +26,18 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 /** Genereert in-memory test-PKI (CA's, server- en clientcertificaten) voor de mTLS-tests. */
-final class TestPki {
+public final class TestPki {
 
-    static final char[] PASSWORD = "changeit".toCharArray();
+    public static final char[] PASSWORD = "changeit".toCharArray();
     private static long serial = System.nanoTime();
 
-    record Identity(PrivateKey key, X509Certificate cert, X509Certificate[] chain) {
+    public record Identity(PrivateKey key, X509Certificate cert, X509Certificate[] chain) {
     }
 
     private TestPki() {
     }
 
-    static Identity newCa(String cn) throws Exception {
+    public static Identity newCa(String cn) throws Exception {
         KeyPair keyPair = newKeyPair();
         X500Name subject = new X500Name("CN=" + cn);
         X509Certificate cert = build(null, subject, keyPair.getPublic(), keyPair.getPrivate(), true, null);
@@ -45,7 +45,7 @@ final class TestPki {
     }
 
     /** Servercertificaat met SAN's, uitgegeven door {@code ca}. */
-    static Identity server(Identity ca, String cn, String... dnsNames) throws Exception {
+    public static Identity server(Identity ca, String cn, String... dnsNames) throws Exception {
         GeneralName[] names = new GeneralName[dnsNames.length];
         for (int i = 0; i < dnsNames.length; i++) {
             String name = dnsNames[i];
@@ -56,11 +56,11 @@ final class TestPki {
     }
 
     /** Clientcertificaat met OIN als subject-serialNumber (PKIoverheid-stijl). */
-    static Identity client(Identity ca, String cn, String oin) throws Exception {
+    public static Identity client(Identity ca, String cn, String oin) throws Exception {
         return issue(ca, "CN=" + cn + ", SERIALNUMBER=" + oin, null);
     }
 
-    static Identity selfSigned(String cn, String... dnsNames) throws Exception {
+    public static Identity selfSigned(String cn, String... dnsNames) throws Exception {
         KeyPair keyPair = newKeyPair();
         X500Name subject = new X500Name("CN=" + cn);
         GeneralName[] names = new GeneralName[dnsNames.length];
@@ -103,7 +103,7 @@ final class TestPki {
         return generator.generateKeyPair();
     }
 
-    static KeyStore keyStore(Map<String, Identity> keyEntries, Map<String, X509Certificate> certEntries)
+    public static KeyStore keyStore(Map<String, Identity> keyEntries, Map<String, X509Certificate> certEntries)
             throws Exception {
         KeyStore store = KeyStore.getInstance("PKCS12");
         store.load(null, null);
@@ -116,7 +116,7 @@ final class TestPki {
         return store;
     }
 
-    static KeyStore trustStore(X509Certificate... certs) throws Exception {
+    public static KeyStore trustStore(X509Certificate... certs) throws Exception {
         Map<String, X509Certificate> entries = new LinkedHashMap<>();
         for (int i = 0; i < certs.length; i++) {
             entries.put("trust-" + i, certs[i]);
@@ -124,14 +124,14 @@ final class TestPki {
         return keyStore(Map.of(), entries);
     }
 
-    static Path write(KeyStore store, Path file) throws Exception {
+    public static Path write(KeyStore store, Path file) throws Exception {
         try (OutputStream out = Files.newOutputStream(file)) {
             store.store(out, PASSWORD);
         }
         return file;
     }
 
-    static String pem(X509Certificate cert) throws Exception {
+    public static String pem(X509Certificate cert) throws Exception {
         return "-----BEGIN CERTIFICATE-----\n"
             + Base64.getMimeEncoder(64, "\n".getBytes()).encodeToString(cert.getEncoded())
             + "\n-----END CERTIFICATE-----\n";

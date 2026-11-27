@@ -252,6 +252,33 @@ public class CpaValidationService {
         }
     }
 
+    /**
+     * Haalt de partijen van een CPA op (voor het bepalen van de eigen partij).
+     * Een onbekende CPA geeft een lege lijst, geen fout.
+     *
+     * @throws EbmsException {@code TEMPORARY_FAILURE} of {@code CPA_SERVICE_UNAVAILABLE} als cpa-service faalt
+     */
+    public List<PartyInfoDto> getParties(String cpaId) {
+        try {
+            List<PartyInfoDto> parties = cpaRestClient.get()
+                .uri("/api/cpa/{cpaId}/parties", cpaId)
+                .retrieve()
+                .body(new ParameterizedTypeReference<>() {});
+            return parties == null ? List.of() : parties;
+        } catch (HttpClientErrorException.NotFound e) {
+            return List.of();
+        } catch (HttpClientErrorException e) {
+            if (isTemporaryDependencyStatus(e.getStatusCode())) {
+                throw temporaryCpaFailure("partijen-lookup", e);
+            }
+            throw new EbmsException("CPA_SERVICE_UNAVAILABLE",
+                "CPA-partijen konden niet worden opgehaald (" + e.getStatusCode() + ")");
+        } catch (RestClientException e) {
+            log.error("[CPA] cpa-service onbereikbaar bij partijen-lookup: {}", e.getMessage());
+            throw temporaryCpaFailure("partijen-lookup", e);
+        }
+    }
+
     private boolean isTemporaryDependencyStatus(HttpStatusCode status) {
         int code = status.value();
         return status.is5xxServerError() || code == 401 || code == 403 || code == 408 || code == 429;

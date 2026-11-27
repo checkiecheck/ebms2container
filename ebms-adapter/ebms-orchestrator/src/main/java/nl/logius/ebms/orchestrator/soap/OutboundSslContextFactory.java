@@ -5,12 +5,11 @@ import com.github.benmanes.caffeine.cache.Caffeine;
 import lombok.extern.slf4j.Slf4j;
 import nl.logius.ebms.common.exception.EbmsException;
 import nl.logius.ebms.common.model.cpa.PartnerCertificateDto;
+import nl.logius.ebms.orchestrator.service.CertificateOin;
 import nl.logius.ebms.orchestrator.service.CpaValidationService;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
-import javax.naming.ldap.LdapName;
-import javax.naming.ldap.Rdn;
 import javax.net.ssl.KeyManager;
 import javax.net.ssl.KeyManagerFactory;
 import javax.net.ssl.SSLContext;
@@ -18,7 +17,6 @@ import javax.net.ssl.TrustManager;
 import javax.net.ssl.TrustManagerFactory;
 import javax.net.ssl.X509KeyManager;
 import javax.net.ssl.X509TrustManager;
-import javax.security.auth.x500.X500Principal;
 import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.nio.charset.StandardCharsets;
@@ -56,7 +54,6 @@ import java.util.TreeSet;
 public class OutboundSslContextFactory {
 
     static final String CERTIFICATE_NOT_FOUND = "CERTIFICATE_NOT_FOUND";
-    private static final String SERIAL_NUMBER_OID = "2.5.4.5";
 
     private final EbmsOutboundSSLProperties props;
     private final CpaValidationService cpaValidationService;
@@ -263,7 +260,7 @@ public class OutboundSslContextFactory {
         if (fromPartyId == null || fromPartyId.isBlank()) {
             return;
         }
-        String oin = subjectSerialNumber(cert);
+        String oin = CertificateOin.fromSubject(cert);
         if (oin == null || oin.trim().equals(fromPartyId.trim())) {
             return;
         }
@@ -273,21 +270,6 @@ public class OutboundSslContextFactory {
             throw new EbmsException("MTLS_KEY_ERROR", message);
         }
         log.warn("[OUTBOUND] {}", message);
-    }
-
-    static String subjectSerialNumber(X509Certificate cert) {
-        try {
-            LdapName name = new LdapName(cert.getSubjectX500Principal().getName(X500Principal.RFC1779));
-            for (Rdn rdn : name.getRdns()) {
-                String type = rdn.getType();
-                if ("SERIALNUMBER".equalsIgnoreCase(type) || type.endsWith(SERIAL_NUMBER_OID)) {
-                    return String.valueOf(rdn.getValue());
-                }
-            }
-        } catch (Exception e) {
-            log.debug("[OUTBOUND] Subject van clientcertificaat niet te parsen: {}", e.getMessage());
-        }
-        return null;
     }
 
     // ── CPA-lookup en certificaat-helpers ─────────────────────────────────────
