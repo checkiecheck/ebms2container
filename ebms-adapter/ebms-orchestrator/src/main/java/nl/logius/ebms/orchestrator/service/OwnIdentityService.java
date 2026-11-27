@@ -19,6 +19,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 
 /**
@@ -82,6 +83,31 @@ public class OwnIdentityService {
                 "Meerdere (maar niet alle) CPA-partijen zijn eigen: " + own);
         }
         return new OwnPartyResponse(cpaId, Status.OK, own.get(0), List.copyOf(others), null);
+    }
+
+    /**
+     * Controleert of {@code fromPartyId} als verzender mag worden gebruikt: het moet een eigen OIN zijn
+     * én een partij in de opgegeven CPA.
+     *
+     * @return de reden van afwijzing, of leeg als de verzender geldig is
+     */
+    public Optional<String> rejectionReasonForSender(String fromPartyId, List<PartyInfoDto> cpaParties) {
+        Set<String> ownOins = new LinkedHashSet<>();
+        current().identities().forEach(identity -> ownOins.add(identity.oin()));
+
+        if (ownOins.isEmpty()) {
+            return Optional.of("Geen eigen identiteit beschikbaar: de keystore bevat geen key-entry "
+                + "met een geldig OIN in het subject (serialNumber)");
+        }
+        if (fromPartyId == null || !ownOins.contains(fromPartyId.trim())) {
+            return Optional.of("fromPartyId " + fromPartyId + " is geen eigen OIN");
+        }
+        boolean inCpa = cpaParties != null && cpaParties.stream()
+            .anyMatch(party -> fromPartyId.trim().equals(party.getOin()));
+        if (!inCpa) {
+            return Optional.of("fromPartyId " + fromPartyId + " is geen partij in deze CPA");
+        }
+        return Optional.empty();
     }
 
     private static OwnPartyResponse unknown(String cpaId, String message) {

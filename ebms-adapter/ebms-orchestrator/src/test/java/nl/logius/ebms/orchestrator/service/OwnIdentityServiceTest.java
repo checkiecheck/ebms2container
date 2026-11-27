@@ -179,4 +179,46 @@ class OwnIdentityServiceTest {
         assertThat(noIdentity.status()).as("geen eigen identiteit").isEqualTo(Status.UNKNOWN);
         assertThat(noIdentity.message()).isNotBlank();
     }
+
+    // ── verzender-validatie voor ping ─────────────────────────────────────────
+
+    @Test
+    void sender_ownOinInCpa_isAccepted() throws Exception {
+        keystore(Map.of("k", TestPki.client(ca, "k", OWN)));
+
+        assertThat(service.rejectionReasonForSender(OWN, List.of(party(OWN), party(PARTNER)))).isEmpty();
+    }
+
+    @Test
+    void sender_partnerOin_isRejected() throws Exception {
+        keystore(Map.of("k", TestPki.client(ca, "k", OWN)));
+
+        assertThat(service.rejectionReasonForSender(PARTNER, List.of(party(OWN), party(PARTNER))))
+            .hasValueSatisfying(reason -> assertThat(reason).contains("geen eigen OIN"));
+    }
+
+    @Test
+    void sender_ownOinNotInCpa_isRejected() throws Exception {
+        keystore(Map.of("k", TestPki.client(ca, "k", OWN)));
+
+        assertThat(service.rejectionReasonForSender(OWN, List.of(party(PARTNER), party(OTHER_OWN))))
+            .hasValueSatisfying(reason -> assertThat(reason).contains("geen partij in deze CPA"));
+    }
+
+    @Test
+    void sender_withoutIdentityOrWithoutValue_isRejected() throws Exception {
+        assertThat(service.rejectionReasonForSender(OWN, List.of(party(OWN)))).isPresent();
+
+        keystore(Map.of("k", TestPki.client(ca, "k", OWN)));
+        assertThat(service.rejectionReasonForSender(null, List.of(party(OWN)))).isPresent();
+    }
+
+    @Test
+    void sender_loopbackCpa_acceptsEitherOwnParty() throws Exception {
+        keystore(Map.of("a", TestPki.client(ca, "a", OWN), "b", TestPki.client(ca, "b", OTHER_OWN)));
+        List<PartyInfoDto> cpa = List.of(party(OWN), party(OTHER_OWN));
+
+        assertThat(service.rejectionReasonForSender(OWN, cpa)).isEmpty();
+        assertThat(service.rejectionReasonForSender(OTHER_OWN, cpa)).isEmpty();
+    }
 }
