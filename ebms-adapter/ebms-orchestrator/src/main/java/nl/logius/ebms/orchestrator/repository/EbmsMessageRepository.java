@@ -37,6 +37,10 @@ public interface EbmsMessageRepository extends JpaRepository<EbmsMessageEntity, 
      */
     Optional<EbmsMessageEntity> findByMessageIdAndDirection(String messageId, MessageDirection direction);
 
+    /** Correlatie van een antwoord (bv. async Pong) op het bericht waar het naar verwijst. */
+    Optional<EbmsMessageEntity> findFirstByRefToMessageIdAndDirection(
+      String refToMessageId, MessageDirection direction);
+
     /** Zoek het originele bericht op status, gebruikt voor ACK-afhandeling. */
     Optional<EbmsMessageEntity> findByMessageIdAndStatus(String messageId, MessageStatus status);
 

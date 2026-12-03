@@ -157,8 +157,9 @@ public class OutboundSoapClient {
                     statusCode + " " + httpReason(statusCode) + " van partner endpoint " + endpointUrl);
             }
 
-            if (statusCode == 204) {
-                log.info("[OUTBOUND] HTTP 204 No Content ontvangen van endpoint={}; geen SOAP-response te parsen", endpointUrl);
+            // 202 Accepted is het CXF-default voor een lege Provider-respons (zie EbmsMessageProvider).
+            if (statusCode == 204 || statusCode == 202) {
+                log.info("[OUTBOUND] HTTP {} ontvangen van endpoint={}; geen SOAP-response te parsen", statusCode, endpointUrl);
                 return null;
             }
             if (responseBody == null || responseBody.isBlank()) {

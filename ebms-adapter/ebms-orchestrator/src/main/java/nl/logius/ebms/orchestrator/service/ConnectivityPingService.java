@@ -9,8 +9,13 @@ import nl.logius.ebms.common.model.ebxml.MessageInfo;
 import nl.logius.ebms.common.model.ebxml.PartyId;
 import nl.logius.ebms.common.model.ebxml.ServiceType;
 import nl.logius.ebms.orchestrator.dto.ConnectivityPingResult;
+import nl.logius.ebms.orchestrator.entity.EbmsMessageEntity;
+import nl.logius.ebms.orchestrator.entity.MessageDirection;
+import nl.logius.ebms.orchestrator.entity.MessageStatus;
+import nl.logius.ebms.orchestrator.repository.EbmsMessageRepository;
 import nl.logius.ebms.orchestrator.soap.OutboundSoapClient;
 import nl.logius.ebms.orchestrator.soap.SoapHelper;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import java.time.Instant;
@@ -24,6 +29,11 @@ public class ConnectivityPingService {
     private final CpaValidationService cpaValidationService;
     private final OutboundSoapClient outboundSoapClient;
     private final SoapHelper soapHelper;
+    private final EbmsMessageRepository messageRepository;
+
+    @Value("${ebms.ping.async-pong-timeout-ms:10000}")
+    private long asyncPongTimeoutMs = 10_000;
+    private long pollIntervalMs = 500;
 
     public ConnectivityPingResult ping(String cpaId, String fromPartyId, String toPartyId) {
         long startedAt = System.nanoTime();
@@ -46,6 +56,9 @@ public class ConnectivityPingService {
             SOAPMessage ping = soapHelper.buildOutboundSoap(pingHeader, false);
             SOAPMessage response = outboundSoapClient.send(
                 channel.getEndpointUrl(), soapHelper.soapToString(ping), cpaId, fromPartyId, toPartyId);
+            if (response == null && expectsAsyncPong(cpaId, fromPartyId)) {
+                return awaitAsyncPong(messageId, startedAt);
+            }
             validatePong(response, messageId);
             return ConnectivityPingResult.success(elapsedMillis(startedAt));
         } catch (EbmsException e) {
@@ -53,6 +66,45 @@ public class ConnectivityPingService {
         } catch (Exception e) {
             return ConnectivityPingResult.failure(
                 elapsedMillis(startedAt), describeFailure(e), e.getClass().getSimpleName());
+        }
+    }
+
+    /** De async Pong komt als los inbound bericht binnen; correlatie via RefToMessageId in de database. */
+    private ConnectivityPingResult awaitAsyncPong(String pingMessageId, long startedAt) {
+        long deadline = System.nanoTime() + asyncPongTimeoutMs * 1_000_000L;
+        while (true) {
+            var pong = messageRepository.findFirstByRefToMessageIdAndDirection(
+                pingMessageId, MessageDirection.INBOUND);
+            if (pong.isPresent()) {
+                EbmsMessageEntity entity = pong.get();
+                if (!SoapHelper.EBXML_PING_SERVICE.equals(entity.getService())
+                        || !"Pong".equalsIgnoreCase(entity.getAction())) {
+                    throw new EbmsException("INVALID_PONG", "Async antwoord is geen geldige ebMS Pong");
+                }
+                if (entity.getStatus() == MessageStatus.FAILED) {
+                    throw new EbmsException("INVALID_PONG", "Async Pong afgewezen: " + entity.getErrorMessage());
+                }
+                return ConnectivityPingResult.asyncPong(elapsedMillis(startedAt));
+            }
+            if (System.nanoTime() >= deadline) {
+                return ConnectivityPingResult.accepted(elapsedMillis(startedAt));
+            }
+            try {
+                Thread.sleep(pollIntervalMs);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return ConnectivityPingResult.accepted(elapsedMillis(startedAt));
+            }
+        }
+    }
+
+    /** De partner antwoordt async als het kanaal van de verzender (wij) syncReplyMode=none heeft. */
+    private boolean expectsAsyncPong(String cpaId, String fromPartyId) {
+        try {
+            DeliveryChannelDto ownChannel = cpaValidationService.getDeliveryChannel(cpaId, fromPartyId);
+            return ownChannel != null && "none".equalsIgnoreCase(ownChannel.getSyncReplyMode());
+        } catch (Exception e) {
+            return false;
         }
     }
 

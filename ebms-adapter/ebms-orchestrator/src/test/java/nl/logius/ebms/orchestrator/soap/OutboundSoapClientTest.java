@@ -112,6 +112,25 @@ class OutboundSoapClientTest {
     }
 
     @Test
+    void send_acceptedResponse202_isTreatedLikeNoContent() throws Exception {
+        server = HttpServer.create(new InetSocketAddress("localhost", 0), 0);
+        server.createContext("/ebms", exchange -> exchange.sendResponseHeaders(202, -1));
+        server.start();
+
+        OutboundSoapClient client = new OutboundSoapClient(
+            mock(OutboundSslContextFactory.class), new SoapHelper());
+
+        SOAPMessage response = client.send(
+            "http://localhost:" + server.getAddress().getPort() + "/ebms",
+            "<soap:Envelope xmlns:soap=\"http://schemas.xmlsoap.org/soap/envelope/\"><soap:Body/></soap:Envelope>",
+            "cpa-1",
+            "from",
+            "to");
+
+        assertThat(response).isNull();
+    }
+
+    @Test
     void send_emptyOkResponseBody_isTreatedAsConnectionError() throws Exception {
         server = HttpServer.create(new InetSocketAddress("localhost", 0), 0);
         server.createContext("/ebms", exchange -> {
