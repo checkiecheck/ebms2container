@@ -8,6 +8,8 @@ import org.springframework.amqp.support.converter.Jackson2JsonMessageConverter;
 import org.springframework.amqp.support.converter.MessageConverter;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Primary;
+import org.slf4j.LoggerFactory;
 
 /**
  * RabbitMQ-configuratie voor de ebms-orchestrator.
@@ -16,7 +18,8 @@ import org.springframework.context.annotation.Configuration;
  * <pre>
  *   Exchange:  ebms.exchange  (direct, durable)
  *       │
- *       ├─[routing: inbound]──► Queue: ebms.inbound.messages
+ *       ├─[routing: ebms.inbound.svc.<service>]──► per-service queue (runtime aangemaakt,
+ *       │                                           zie InboundQueueRegistry) + eigen DLQ
  *       ├─[routing: outbound]─► Queue: ebms.outbound.messages
  *       └─[routing: audit]────► Queue: ebms.audit.events
  * </pre>
@@ -31,7 +34,7 @@ public class RabbitMqConfig {
     public static final String EXCHANGE_EBMS = "ebms.exchange";
 
     // ── Queues ────────────────────────────────────────────────────────────────
-    /** Binnenkomende ebMS2-berichten – wachten op orchestrator-verwerking. */
+    /** Legacy: niet meer gebonden; blijft bestaan zodat reeds gepubliceerde berichten niet verdwijnen. */
     public static final String QUEUE_INBOUND   = "ebms.inbound.messages";
     /** Uitgaande ebMS2-berichten / ACK's – wachten op verzending. */
     public static final String QUEUE_OUTBOUND  = "ebms.outbound.messages";
@@ -47,6 +50,7 @@ public class RabbitMqConfig {
     public static final String QUEUE_DLQ       = "ebms.dlq";
 
     // ── Routing keys ─────────────────────────────────────────────────────────
+    /** Legacy, zie {@link #QUEUE_INBOUND}. */
     public static final String ROUTING_INBOUND  = "inbound";
     public static final String ROUTING_OUTBOUND = "outbound";
     public static final String ROUTING_AUDIT    = "audit";
@@ -116,11 +120,6 @@ public class RabbitMqConfig {
     // ── Bindings ──────────────────────────────────────────────────────────────
 
     @Bean
-    public Binding inboundBinding(Queue inboundQueue, DirectExchange ebmsExchange) {
-        return BindingBuilder.bind(inboundQueue).to(ebmsExchange).with(ROUTING_INBOUND);
-    }
-
-    @Bean
     public Binding outboundBinding(Queue outboundQueue, DirectExchange ebmsExchange) {
         return BindingBuilder.bind(outboundQueue).to(ebmsExchange).with(ROUTING_OUTBOUND);
     }
@@ -175,10 +174,24 @@ public class RabbitMqConfig {
     }
 
     @Bean
+    @Primary
     public RabbitTemplate rabbitTemplate(ConnectionFactory connectionFactory,
                                           MessageConverter jsonMessageConverter) {
         RabbitTemplate template = new RabbitTemplate(connectionFactory);
         template.setMessageConverter(jsonMessageConverter);
+        return template;
+    }
+
+    /** Inbound-publicatie: mandatory, zodat een onroutbaar bericht terugkomt i.p.v. stil te verdwijnen. */
+    @Bean
+    public RabbitTemplate inboundRabbitTemplate(ConnectionFactory connectionFactory,
+                                                 MessageConverter jsonMessageConverter) {
+        RabbitTemplate template = new RabbitTemplate(connectionFactory);
+        template.setMessageConverter(jsonMessageConverter);
+        template.setMandatory(true);
+        template.setReturnsCallback(returned -> LoggerFactory.getLogger(RabbitMqConfig.class).error(
+            "[INBOUND] Bericht onroutbaar teruggegeven door broker: routingKey={} reply={}",
+            returned.getRoutingKey(), returned.getReplyText()));
         return template;
     }
 }

@@ -105,6 +105,9 @@ class InboundPipelineIntegrationTest {
     OrchestratorService orchestratorService;
 
     @Autowired
+    nl.logius.ebms.orchestrator.service.InboundQueueRegistry inboundQueueRegistry;
+
+    @Autowired
     EbmsMessageRepository messageRepository;
 
     @Autowired
@@ -116,6 +119,8 @@ class InboundPipelineIntegrationTest {
     // ── Testconstanten ────────────────────────────────────────────────────────
 
     private static final String TEST_CPA_ID   = "urn:test:cpa:pipeline";
+    private static final String SERVICE_QUEUE =
+        nl.logius.ebms.orchestrator.service.InboundQueueRegistry.queueName("urn:test:service");
     private static final String FROM_OIN      = "00000000000000000001";
     private static final String TO_OIN        = "00000000000000000002";
     private static final String CLIENT_OIN    = FROM_OIN;
@@ -125,7 +130,8 @@ class InboundPipelineIntegrationTest {
     @BeforeEach
     void setUp() {
         messageRepository.deleteAll();
-        drainQueue(RabbitMqConfig.QUEUE_INBOUND);
+        inboundQueueRegistry.ensureQueue("urn:test:service");
+        drainQueue(SERVICE_QUEUE);
         drainQueue(RabbitMqConfig.QUEUE_AUDIT);
         drainQueue(RabbitMqConfig.QUEUE_ACK);
 
@@ -167,7 +173,7 @@ class InboundPipelineIntegrationTest {
         assertThat(entity.getToPartyId()).isEqualTo(TO_OIN);
 
         // AMQP: inbound-queue bevat ontsleuteld bericht
-        EbmsInboundMessage inboundMsg = receiveFromQueue(RabbitMqConfig.QUEUE_INBOUND, EbmsInboundMessage.class);
+        EbmsInboundMessage inboundMsg = receiveFromQueue(SERVICE_QUEUE, EbmsInboundMessage.class);
         assertThat(inboundMsg).isNotNull();
         assertThat(inboundMsg.getMessageId()).isEqualTo("msg-enc-001");
         assertThat(inboundMsg.getRawSoapXml()).isEqualTo(decryptedSoap);
@@ -238,7 +244,7 @@ class InboundPipelineIntegrationTest {
 
         // AMQP: ontsleutelde XML gepubliceerd
         EbmsInboundMessage inboundMsg = receiveFromQueue(
-            RabbitMqConfig.QUEUE_INBOUND, EbmsInboundMessage.class);
+            SERVICE_QUEUE, EbmsInboundMessage.class);
         assertThat(inboundMsg.getMessageId()).isEqualTo("msg-full-001");
         assertThat(inboundMsg.getRawSoapXml()).isEqualTo(decryptedSoap);
 
@@ -268,7 +274,7 @@ class InboundPipelineIntegrationTest {
 
         // AMQP
         EbmsInboundMessage inboundMsg = receiveFromQueue(
-            RabbitMqConfig.QUEUE_INBOUND, EbmsInboundMessage.class);
+            SERVICE_QUEUE, EbmsInboundMessage.class);
         assertThat(inboundMsg).isNotNull();
         assertThat(inboundMsg.getMessageId()).isEqualTo("msg-plain-001");
     }

@@ -71,6 +71,7 @@ class OrchestratorServiceReliableMessagingResponseTest {
     @Mock InboundMessageTrackingService trackingService;
     @Mock OutboundMessageTrackingService outboundTrackingService;
     @Mock AckSendingService ackSendingService;
+    @Mock InboundRoutingService inboundRoutingService;
 
     @InjectMocks OrchestratorService service;
 
@@ -231,8 +232,25 @@ class OrchestratorServiceReliableMessagingResponseTest {
         verify(trackingService).claimForProcessing(h, "<raw-error/>", FROM_OIN);
         verify(trackingService).markProcessed(MESSAGE_ID);
         verify(trackingService, never()).markDelivered(MESSAGE_ID);
+        verify(trackingService, never()).markDelivered(eq(MESSAGE_ID), any());
+        verify(inboundRoutingService, never()).publish(any());
         verify(outboundTrackingService).markFailed("outbound-ref-1",
             "[PARTNER_REJECTED] Async ebXML MessageError: [SecurityFailure] Invalid DigestMethod.");
+    }
+
+    @Test
+    @DisplayName("Async Pong (ebMS-systeemservice) -> PROCESSED en nooit op een BO-queue")
+    void pong_isProcessedAndNotPublishedToBoQueue() {
+        EbxmlMessageHeader h = header(false);
+        h.setService(ServiceType.builder().value(SoapHelper.EBXML_PING_SERVICE).build());
+        h.setAction("Pong");
+        h.getMessageInfo().setRefToMessageId("ping-1");
+
+        service.processInboundMessage(request, h, "<raw-pong/>", FROM_OIN);
+
+        verify(trackingService).markProcessed(MESSAGE_ID);
+        verify(trackingService, never()).markDelivered(eq(MESSAGE_ID), any());
+        verify(inboundRoutingService, never()).publish(any());
     }
 
     // ── Gap 1: Duplicate suppression met cached-response reuse ─────────────
@@ -314,12 +332,8 @@ class OrchestratorServiceReliableMessagingResponseTest {
 
         service.processInboundMessage(request, h, "<raw/>", FROM_OIN);
 
-        // Inbound-queue-routing MAG NIET aangeroepen zijn bij een duplicaat.
-        // (Alleen audit-events via AUDIT-routing zijn toegestaan.)
-        verify(rabbitTemplate, never()).convertAndSend(
-            eq(nl.logius.ebms.orchestrator.config.RabbitMqConfig.EXCHANGE_EBMS),
-            eq(nl.logius.ebms.orchestrator.config.RabbitMqConfig.ROUTING_INBOUND),
-            (Object) any());
+        // Publicatie naar de service-queue MAG NIET aangeroepen zijn bij een duplicaat.
+        verify(inboundRoutingService, never()).publish(any());
     }
 
     private void mockDuplicateClaim() {

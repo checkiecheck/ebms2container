@@ -8,8 +8,8 @@ import java.time.Instant;
 
 /**
  * AMQP-bericht voor binnenkomende ebMS2-berichten.
- * Gepubliceerd door {@code ebms-orchestrator} op queue {@code ebms.inbound.messages}
- * na succesvolle SOAP-ontvangst en state-persistentie.
+ * Gepubliceerd door {@code ebms-orchestrator} op de queue van de CPA-service
+ * ({@code ebms.inbound.svc.<service>}) na succesvolle SOAP-ontvangst en state-persistentie.
  */
 @Getter
 @Setter
@@ -24,6 +24,9 @@ public class EbmsInboundMessage {
 
     /** ebXML ConversationId voor correlatie. */
     private String conversationId;
+
+    /** Queue waarop dit bericht is gepubliceerd. */
+    private String targetQueue;
 
     /** Volledig geparsed MessageHeader object. */
     private EbxmlMessageHeader header;

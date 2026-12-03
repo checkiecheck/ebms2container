@@ -129,6 +129,10 @@ public class EbmsMessageEntity {
     @Column(name = "error_message", columnDefinition = "TEXT")
     private String errorMessage;
 
+    /** Queue waarop een inbound bericht is gepubliceerd. */
+    @Column(name = "target_queue", length = 255)
+    private String targetQueue;
+
     /**
      * Aantal keer dat dit messageId als duplicaat is aangeboden. De originele rij wordt bij een
      * duplicaat NIET overschreven (status/content blijven ongewijzigd) - dit veld maakt duplicaat-

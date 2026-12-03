@@ -59,6 +59,7 @@ public class OrchestratorService {
     private final InboundMessageTrackingService trackingService;
     private final OutboundMessageTrackingService outboundTrackingService;
     private final AckSendingService     ackSendingService;
+    private final InboundRoutingService inboundRoutingService;
 
     @Value("${ebms.inbound.decryption-key-alias:encryption-key}")
     private String decryptionKeyAlias;
@@ -107,6 +108,9 @@ public class OrchestratorService {
                 throw new EbmsException(code, cpaResult.getErrorMessage());
             }
 
+            // 1b. Ontvanger is eigen organisatie en service/action zijn een CanReceive-route in de CPA
+            inboundRoutingService.validate(header, soapHelper.hasSignature(request));
+
             // 2. Inbound decryptie (Digikoppeling osb-*-e profielen: decrypt dan verify)
             String processedSoap = rawSoap;
             if (soapHelper.hasEncryptedBody(request)) {
@@ -153,22 +157,19 @@ public class OrchestratorService {
                 throw new EbmsException(claim.errorCode(), claim.errorMessage());
             }
 
-            // 6. Publiceer op AMQP inbound queue
-            EbmsInboundMessage amqpMsg = EbmsInboundMessage.builder()
-                .messageId(messageId)
-                .conversationId(conversationId)
-                .header(header)
-                .rawSoapXml(processedSoap)
-                .receivedAt(Instant.now())
-                .build();
-            try {
-                rabbitTemplate.convertAndSend(
-                    RabbitMqConfig.EXCHANGE_EBMS,
-                    RabbitMqConfig.ROUTING_INBOUND,
-                    amqpMsg);
-            } catch (Exception e) {
-                throw new EbmsException("TEMPORARY_FAILURE",
-                    "Inbound delivery temporarily unavailable", e);
+            // 6. Business-berichten: publiceer op de queue van de CPA-service (met broker-confirm).
+            //    ebMS-systeemberichten (Pong, MessageError) gaan nooit naar een BO-queue.
+            boolean systemMessage = InboundRoutingService.isEbmsSystemMessage(header);
+            String targetQueue = null;
+            if (!systemMessage) {
+                EbmsInboundMessage amqpMsg = EbmsInboundMessage.builder()
+                    .messageId(messageId)
+                    .conversationId(conversationId)
+                    .header(header)
+                    .rawSoapXml(processedSoap)
+                    .receivedAt(Instant.now())
+                    .build();
+                targetQueue = inboundRoutingService.publish(amqpMsg);
             }
 
             // 7. Publiceer audit-event
@@ -187,8 +188,10 @@ public class OrchestratorService {
             if (isMessageError(header)) {
                 markReferencedOutboundFailed(header, request);
                 trackingService.markProcessed(messageId);
+            } else if (systemMessage) {
+                trackingService.markProcessed(messageId);
             } else {
-                trackingService.markDelivered(messageId);
+                trackingService.markDelivered(messageId, targetQueue);
             }
 
             // 9. Construeer en retourneer respons: synchrone ACK, of een lege respons + een

@@ -54,6 +54,8 @@ spring:
     username: ${SPRING_RABBITMQ_USERNAME:ebms_amqp}
     password: ${SPRING_RABBITMQ_PASSWORD:secret_amqp}
     virtual-host: ${SPRING_RABBITMQ_VIRTUAL_HOST:ebms}
+    publisher-confirm-type: correlated
+    publisher-returns: true
     listener:
       simple:
         acknowledge-mode: manual
@@ -106,6 +108,15 @@ ebms:
       context-cache-ttl-seconds: ${EBMS_OUTBOUND_SSL_CACHE_TTL_SECONDS:600}
   inbound:
     decryption-key-alias: ${EBMS_DECRYPTION_KEY_ALIAS:encryption-key}
+    # To moet een eigen OIN zijn (uit de client-keystore); overgeslagen zonder bekende identiteit
+    enforce-own-party-validation: ${EBMS_INBOUND_ENFORCE_OWN_PARTY:true}
+    # Service/action moeten als CanReceive-route in de CPA staan (voorwaarde voor queue-aanmaak)
+    enforce-cpa-route-validation: ${EBMS_INBOUND_ENFORCE_CPA_ROUTE:true}
+    # Afwijzen als de CPA-route een handtekening eist en het bericht er geen heeft
+    enforce-cpa-signature: ${EBMS_INBOUND_ENFORCE_CPA_SIGNATURE:true}
+    publish-confirm-timeout-ms: ${EBMS_INBOUND_PUBLISH_CONFIRM_TIMEOUT_MS:5000}
+    # 0 = onbegrensd; > 0 = queue weigert nieuwe berichten boven deze omvang (backpressure naar partner)
+    queue-max-length-bytes: ${EBMS_INBOUND_QUEUE_MAX_BYTES:0}
   security:
     # Anti-spoofing: X-Forwarded-Client-OIN (gateway-mTLS) moet overeenkomen met eb:From/PartyId.
     # true  = bericht afwijzen (SecurityFailure) bij mismatch of ontbrekende header (fail-closed)

@@ -154,6 +154,7 @@ public class EbmsMessageProvider implements Provider<SOAPMessage> {
         }
         return switch (exception.getErrorCode()) {
             case "InvalidHeader" -> "Invalid ebXML message header";
+            case "ValueNotRecognized" -> "Recipient, service or action is not recognized";
             case "CPA_VALIDATION_FAILED", "CPA_SERVICE_UNAVAILABLE" ->
                 "CPA validation could not be completed";
             default -> "Message could not be processed";

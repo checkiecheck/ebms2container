@@ -32,7 +32,8 @@ public record MessageDto(
     String rawSoapXml,
     String errorMessage,
     int duplicateCount,
-    Instant lastDuplicateAt
+    Instant lastDuplicateAt,
+    String targetQueue
 ) {
     public static MessageDto from(EbmsMessageEntity e) {
         return new MessageDto(
@@ -56,7 +57,8 @@ public record MessageDto(
             e.getRawSoapXml(),
             e.getErrorMessage(),
             e.getDuplicateCount(),
-            e.getLastDuplicateAt()
+            e.getLastDuplicateAt(),
+            e.getTargetQueue()
         );
     }
 }

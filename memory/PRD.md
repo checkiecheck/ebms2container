@@ -922,6 +922,21 @@ INBOUND bericht dat vastzat op PROCESSING liep elke ~10 minuten in een eindeloze
 | osb-be-e   | Nee | Ja   | Ja  |
 | osb-rm-e   | Ja  | Ja   | Ja  |
 
+## Inbound routering per service (december 2026)
+- [x] Per CPA-service een durable queue `ebms.inbound.svc.<service>` + DLQ `ebms.inbound.dlq.svc.<service>`,
+  runtime aangemaakt bij het eerste bericht (`InboundQueueRegistry`); geen handmatige queue-config.
+  De BO-app consumeert de queue(s) van zijn service(s); queue ontbreekt nooit vóór publicatie, dus geen dataverlies.
+- [x] `InboundRoutingService.validate()`: eb:To moet een eigen OIN zijn (keystore-identiteit, overgeslagen als
+  die onbekend is) en service/action moeten een CanReceive-route in de CPA zijn (anders `ValueNotRecognized`);
+  CPA-route met `signatureRequired` weigert ongetekende berichten. Vereist voor queue-aanmaak (anders kan een
+  partner onbeperkt queues laten aanmaken). Uitschakelbaar via `ebms.inbound.enforce-*`.
+- [x] Publicatie met `mandatory` + publisher-confirm; ACK naar de partner pas na broker-confirm (nack/return/timeout
+  = `TEMPORARY_FAILURE`). Optioneel `ebms.inbound.queue-max-length-bytes` voor backpressure (`reject-publish`).
+- [x] ebMS-systeemberichten (Pong, MessageError) worden nooit naar een BO-queue gepubliceerd: status `PROCESSED`.
+- [x] `ebms_message.target_queue` (Flyway V7). Oude queue `ebms.inbound.messages` is niet meer gebonden.
+- Niet gedaan (bewust): gated ACK (ACK pas na verwerking door de BO-app), eager queue-declaratie bij CPA-wijziging.
+- Niet geverifieerd tegen een echte broker: confirm/return-gedrag (Docker/Testcontainers niet beschikbaar in sandbox).
+
 ## Referenties
 - [Digikoppeling Koppelvlakstandaard ebMS2 v3.3.2](https://www.logius.nl/diensten/digikoppeling)
 - [OASIS ebXML Messaging Services v2.0](https://www.oasis-open.org/standards#ebxmlmsg)

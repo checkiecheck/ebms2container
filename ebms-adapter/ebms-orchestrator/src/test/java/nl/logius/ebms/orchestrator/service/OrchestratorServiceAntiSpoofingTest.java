@@ -62,6 +62,7 @@ class OrchestratorServiceAntiSpoofingTest {
     @Mock CryptoServiceClient cryptoServiceClient;
     @Mock nl.logius.ebms.orchestrator.config.RetryProperties retryProperties;
     @Mock InboundMessageTrackingService trackingService;
+    @Mock InboundRoutingService inboundRoutingService;
 
     @InjectMocks OrchestratorService service;
 
@@ -108,10 +109,10 @@ class OrchestratorServiceAntiSpoofingTest {
         assertThat(response).isNotNull();
         verify(cpaValidationService).validateCpaAndOin(CPA_ID, FROM_OIN);
         verify(trackingService).claimForProcessing(eq(header), anyString(), eq(FROM_OIN));
-        verify(trackingService).markDelivered(MESSAGE_ID);
+        verify(trackingService).markDelivered(MESSAGE_ID, null);
         verify(trackingService, never()).persistFailed(any(), any(), any(), any());
-        verify(rabbitTemplate, org.mockito.Mockito.atLeastOnce())
-            .convertAndSend(anyString(), anyString(), (Object) any());
+        verify(inboundRoutingService).validate(eq(header), org.mockito.ArgumentMatchers.anyBoolean());
+        verify(inboundRoutingService).publish(any());
     }
 
     @Test

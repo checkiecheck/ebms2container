@@ -96,8 +96,17 @@ public class InboundMessageTrackingService {
     /** Zet de rij op DELIVERED nadat deze succesvol op de inbound-queue is gepubliceerd. */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void markDelivered(String messageId) {
+        markDelivered(messageId, null);
+    }
+
+    /** Als {@link #markDelivered(String)}, en legt de queue vast waarop het bericht staat. */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void markDelivered(String messageId, String targetQueue) {
         findExistingInbound(messageId).ifPresentOrElse(entity -> {
             entity.setStatus(MessageStatus.DELIVERED);
+            if (targetQueue != null) {
+                entity.setTargetQueue(targetQueue);
+            }
             messageRepository.save(entity);
         }, () -> log.warn("[INBOUND] Kon status niet bijwerken naar DELIVERED: geen rij voor messageId={}", messageId));
     }
