@@ -1,0 +1,444 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<tp:CollaborationProtocolAgreement xmlns:tp="http://www.oasis-open.org/committees/ebxml-cppa/schema/cpp-cpa-2_0.xsd"
+  xmlns:ds="http://www.w3.org/2000/09/xmldsig#"
+  xmlns:xlink="http://www.w3.org/1999/xlink"
+  tp:cpaid="CPA-BULT-ILENT-MAIN-001"
+  tp:version="1.0">
+  <tp:Status tp:value="proposed"/>
+  <tp:Start>2026-11-01T00:00:00Z</tp:Start>
+  <tp:End>2031-11-19T23:59:59Z</tp:End>
+
+  <!-- ═══════════════════════════ Bult Test ═══════════════════════════ -->
+  <tp:PartyInfo tp:partyName="Bult Test" tp:defaultMshChannelId="ch-bult-signed-ack" tp:defaultMshPackageId="pkg-default">
+    <tp:PartyId tp:type="urn:osb:oin">00000000000101010101</tp:PartyId>
+    <tp:PartyRef xlink:type="simple" xlink:href="https://bult.bz"/>
+    <!-- Initiator: Bult start Ping en TestService-acties richting ILT, ontvangt Pong -->
+    <tp:CollaborationRole>
+      <tp:ProcessSpecification tp:name="ILT-Test" tp:version="1.0" xlink:type="simple" xlink:href="http://test.ilent.nl/services/TestService"/>
+      <tp:Role tp:name="Initiator" xlink:type="simple" xlink:href="http://test.ilent.nl/services/TestService#Initiator"/>
+      <tp:ServiceBinding>
+        <tp:Service tp:type="string">urn:oasis:names:tc:ebxml-msg:service</tp:Service>
+        <tp:CanSend>
+          <tp:ThisPartyActionBinding tp:id="ab-bult-snd-ping" tp:action="Ping" tp:packageId="pkg-default">
+            <tp:BusinessTransactionCharacteristics tp:isNonRepudiationRequired="false" tp:isAuthenticated="none" tp:isConfidential="none"/>
+            <tp:ChannelId>ch-bult-unsigned-noack</tp:ChannelId>
+          </tp:ThisPartyActionBinding>
+          <tp:OtherPartyActionBinding>ab-ilt-rcv-ping</tp:OtherPartyActionBinding>
+        </tp:CanSend>
+        <tp:CanReceive>
+          <tp:ThisPartyActionBinding tp:id="ab-bult-rcv-pong" tp:action="Pong" tp:packageId="pkg-default">
+            <tp:BusinessTransactionCharacteristics tp:isNonRepudiationRequired="false" tp:isAuthenticated="none" tp:isConfidential="none"/>
+            <tp:ChannelId>ch-bult-unsigned-noack</tp:ChannelId>
+          </tp:ThisPartyActionBinding>
+          <tp:OtherPartyActionBinding>ab-ilt-snd-pong</tp:OtherPartyActionBinding>
+        </tp:CanReceive>
+      </tp:ServiceBinding>
+    </tp:CollaborationRole>
+    <tp:CollaborationRole>
+      <tp:ProcessSpecification tp:name="ILT-Test" tp:version="1.0" xlink:type="simple" xlink:href="http://test.ilent.nl/services/TestService"/>
+      <tp:Role tp:name="Initiator" xlink:type="simple" xlink:href="http://test.ilent.nl/services/TestService#Initiator"/>
+      <tp:ServiceBinding>
+        <tp:Service tp:type="string">http://test.ilent.nl/services/TestService</tp:Service>
+        <tp:CanSend>
+          <tp:ThisPartyActionBinding tp:id="ab-bult-snd-u-noack" tp:action="TestUnsignedNoAck" tp:packageId="pkg-default">
+            <tp:BusinessTransactionCharacteristics tp:isNonRepudiationRequired="false" tp:isAuthenticated="none" tp:isConfidential="none"/>
+            <tp:ChannelId>ch-bult-unsigned-noack</tp:ChannelId>
+          </tp:ThisPartyActionBinding>
+          <tp:OtherPartyActionBinding>ab-ilt-rcv-u-noack</tp:OtherPartyActionBinding>
+        </tp:CanSend>
+        <tp:CanSend>
+          <tp:ThisPartyActionBinding tp:id="ab-bult-snd-u-ack" tp:action="TestUnsignedWithAck" tp:packageId="pkg-default">
+            <tp:BusinessTransactionCharacteristics tp:isNonRepudiationRequired="false" tp:isAuthenticated="none" tp:isConfidential="none"/>
+            <tp:ChannelId>ch-bult-unsigned-ack</tp:ChannelId>
+          </tp:ThisPartyActionBinding>
+          <tp:OtherPartyActionBinding>ab-ilt-rcv-u-ack</tp:OtherPartyActionBinding>
+        </tp:CanSend>
+        <tp:CanSend>
+          <tp:ThisPartyActionBinding tp:id="ab-bult-snd-s-noack" tp:action="TestSignedNoAck" tp:packageId="pkg-default">
+            <tp:BusinessTransactionCharacteristics tp:isNonRepudiationRequired="true" tp:isAuthenticated="persistent" tp:isConfidential="none"/>
+            <tp:ChannelId>ch-bult-signed-noack</tp:ChannelId>
+          </tp:ThisPartyActionBinding>
+          <tp:OtherPartyActionBinding>ab-ilt-rcv-s-noack</tp:OtherPartyActionBinding>
+        </tp:CanSend>
+        <tp:CanSend>
+          <tp:ThisPartyActionBinding tp:id="ab-bult-snd-s-ack" tp:action="TestSignedWithAck" tp:packageId="pkg-default">
+            <tp:BusinessTransactionCharacteristics tp:isNonRepudiationRequired="true" tp:isAuthenticated="persistent" tp:isConfidential="none"/>
+            <tp:ChannelId>ch-bult-signed-ack</tp:ChannelId>
+          </tp:ThisPartyActionBinding>
+          <tp:OtherPartyActionBinding>ab-ilt-rcv-s-ack</tp:OtherPartyActionBinding>
+        </tp:CanSend>
+      </tp:ServiceBinding>
+    </tp:CollaborationRole>
+    <!-- Responder: Bult ontvangt Ping en TestService-acties van ILT, stuurt Pong -->
+    <tp:CollaborationRole>
+      <tp:ProcessSpecification tp:name="ILT-Test" tp:version="1.0" xlink:type="simple" xlink:href="http://test.ilent.nl/services/TestService"/>
+      <tp:Role tp:name="Responder" xlink:type="simple" xlink:href="http://test.ilent.nl/services/TestService#Responder"/>
+      <tp:ServiceBinding>
+        <tp:Service tp:type="string">urn:oasis:names:tc:ebxml-msg:service</tp:Service>
+        <tp:CanSend>
+          <tp:ThisPartyActionBinding tp:id="ab-bult-snd-pong" tp:action="Pong" tp:packageId="pkg-default">
+            <tp:BusinessTransactionCharacteristics tp:isNonRepudiationRequired="false" tp:isAuthenticated="none" tp:isConfidential="none"/>
+            <tp:ChannelId>ch-bult-unsigned-noack</tp:ChannelId>
+          </tp:ThisPartyActionBinding>
+          <tp:OtherPartyActionBinding>ab-ilt-rcv-pong</tp:OtherPartyActionBinding>
+        </tp:CanSend>
+        <tp:CanReceive>
+          <tp:ThisPartyActionBinding tp:id="ab-bult-rcv-ping" tp:action="Ping" tp:packageId="pkg-default">
+            <tp:BusinessTransactionCharacteristics tp:isNonRepudiationRequired="false" tp:isAuthenticated="none" tp:isConfidential="none"/>
+            <tp:ChannelId>ch-bult-unsigned-noack</tp:ChannelId>
+          </tp:ThisPartyActionBinding>
+          <tp:OtherPartyActionBinding>ab-ilt-snd-ping</tp:OtherPartyActionBinding>
+        </tp:CanReceive>
+      </tp:ServiceBinding>
+    </tp:CollaborationRole>
+    <tp:CollaborationRole>
+      <tp:ProcessSpecification tp:name="ILT-Test" tp:version="1.0" xlink:type="simple" xlink:href="http://test.ilent.nl/services/TestService"/>
+      <tp:Role tp:name="Responder" xlink:type="simple" xlink:href="http://test.ilent.nl/services/TestService#Responder"/>
+      <tp:ServiceBinding>
+        <tp:Service tp:type="string">http://test.ilent.nl/services/TestService</tp:Service>
+        <tp:CanReceive>
+          <tp:ThisPartyActionBinding tp:id="ab-bult-rcv-u-noack" tp:action="TestUnsignedNoAck" tp:packageId="pkg-default">
+            <tp:BusinessTransactionCharacteristics tp:isNonRepudiationRequired="false" tp:isAuthenticated="none" tp:isConfidential="none"/>
+            <tp:ChannelId>ch-bult-unsigned-noack</tp:ChannelId>
+          </tp:ThisPartyActionBinding>
+          <tp:OtherPartyActionBinding>ab-ilt-snd-u-noack</tp:OtherPartyActionBinding>
+        </tp:CanReceive>
+        <tp:CanReceive>
+          <tp:ThisPartyActionBinding tp:id="ab-bult-rcv-u-ack" tp:action="TestUnsignedWithAck" tp:packageId="pkg-default">
+            <tp:BusinessTransactionCharacteristics tp:isNonRepudiationRequired="false" tp:isAuthenticated="none" tp:isConfidential="none"/>
+            <tp:ChannelId>ch-bult-unsigned-ack</tp:ChannelId>
+          </tp:ThisPartyActionBinding>
+          <tp:OtherPartyActionBinding>ab-ilt-snd-u-ack</tp:OtherPartyActionBinding>
+        </tp:CanReceive>
+        <tp:CanReceive>
+          <tp:ThisPartyActionBinding tp:id="ab-bult-rcv-s-noack" tp:action="TestSignedNoAck" tp:packageId="pkg-default">
+            <tp:BusinessTransactionCharacteristics tp:isNonRepudiationRequired="true" tp:isAuthenticated="persistent" tp:isConfidential="none"/>
+            <tp:ChannelId>ch-bult-signed-noack</tp:ChannelId>
+          </tp:ThisPartyActionBinding>
+          <tp:OtherPartyActionBinding>ab-ilt-snd-s-noack</tp:OtherPartyActionBinding>
+        </tp:CanReceive>
+        <tp:CanReceive>
+          <tp:ThisPartyActionBinding tp:id="ab-bult-rcv-s-ack" tp:action="TestSignedWithAck" tp:packageId="pkg-default">
+            <tp:BusinessTransactionCharacteristics tp:isNonRepudiationRequired="true" tp:isAuthenticated="persistent" tp:isConfidential="none"/>
+            <tp:ChannelId>ch-bult-signed-ack</tp:ChannelId>
+          </tp:ThisPartyActionBinding>
+          <tp:OtherPartyActionBinding>ab-ilt-snd-s-ack</tp:OtherPartyActionBinding>
+        </tp:CanReceive>
+      </tp:ServiceBinding>
+    </tp:CollaborationRole>
+    <tp:Certificate tp:certId="cert-bult">
+      <ds:KeyInfo><ds:X509Data><ds:X509Certificate>MIIDmDCCAoCgAwIBAgIRAONbbsmPbGoWNO8u6EzsgaYwDQYJKoZIhvcNAQENBQAwFzEVMBMGA1UEAwwMaWx0LmxvY2FsIENBMB4XDTI2MTEyMDExMjkzMFoXDTMxMTExOTExMjkzMFowUjELMAkGA1UEBhMCTkwxEjAQBgNVBAoMCUJ1bHQgVGVzdDEQMA4GA1UEAwwHYnVsdC5iejEdMBsGA1UEBRMUMDAwMDAwMDAwMDAxMDEwMTAxMDEwggEiMA0GCSqGSIb3DQEBAQUAA4IBDwAwggEKAoIBAQDLcf9Z5y6uDHFDzv9Kwo7E3gRfq80trL+doNPYvCcRI9rgGavmoUuufCtvM8atwSrl2Vr54gEkipGS2viN8qQDV6Qo0UkQLJaxSgMlctQYEqIlxwbHm5/ZaJrU+p4chtbMPPZ13fWZfAEmnl/891555kAsrDGQQWD6PmqNhbMDzxA9cFq8fcZgFBAFnNfQX1D2jsrZXBe65NG+/sqEo2ic8427qJV3BF2RcP6YdFKRxymqXyk2wyshB79MTWhbqtV3g5BH4gyviOT4iKcBJVCSKX3fpfVmRWPoFFoaqdxw43YW4IPGHHnc3ecAuYdvH0UBkeRRFPIFqBcUfwx1k25rAgMBAAGjgaMwgaAwCQYDVR0TBAIwADAdBgNVHQ4EFgQUIYWAi6cT0ob8719eKlXsY/9AfbUwUgYDVR0jBEswSYAUtXddaplro5WNxJTOKWY1amiqyyehG6QZMBcxFTATBgNVBAMMDGlsdC5sb2NhbCBDQYIURIhOulZz7NZES8lWZRN0oDxEvm0wEwYDVR0lBAwwCgYIKwYBBQUHAwIwCwYDVR0PBAQDAgeAMA0GCSqGSIb3DQEBDQUAA4IBAQBIDsg4AMinB3/LGxVAq1t2UcSu/FBQWkkOpm5i2TWSR1qHeCHyhG6bezYpzO1d4x0be//v5qd5WgYHYYbZuR5fV7+iD6CDGMEjxJBNFP3xGUdEBCnl4BS7wXoqYWHaXtbWppNuASnWa9NfOB8l4RxFjbI52C6H3WPL8p/URlztiISVzNT5FpmnY82BgxpzfsElsgm0Ki7W2q9FGQyobw5r1yJtq8cpkv9W+E1iqFKKNpUvCe7qiQXqWt6fypZkz7sEO2UPfKLe7XFkQOvyS2kGTnsbJRVyUgu9KSH3/TquV337nsUTw0PYB7hVya9LPt3LxkpWi/sykJRx5/qJ2vfY</ds:X509Certificate></ds:X509Data></ds:KeyInfo>
+    </tp:Certificate>
+    <tp:SecurityDetails tp:securityId="sec-bult">
+      <tp:TrustAnchors><tp:AnchorCertificateRef tp:certId="cert-bult"/></tp:TrustAnchors>
+    </tp:SecurityDetails>
+    <tp:DeliveryChannel tp:channelId="ch-bult-unsigned-noack" tp:transportId="tr-bult" tp:docExchangeId="de-bult-unsigned-be">
+      <tp:MessagingCharacteristics tp:syncReplyMode="none" tp:ackRequested="never" tp:ackSignatureRequested="never" tp:duplicateElimination="never"/>
+    </tp:DeliveryChannel>
+    <tp:DeliveryChannel tp:channelId="ch-bult-unsigned-ack" tp:transportId="tr-bult" tp:docExchangeId="de-bult-unsigned-rm">
+      <tp:MessagingCharacteristics tp:syncReplyMode="none" tp:ackRequested="always" tp:ackSignatureRequested="never" tp:duplicateElimination="always"/>
+    </tp:DeliveryChannel>
+    <tp:DeliveryChannel tp:channelId="ch-bult-signed-noack" tp:transportId="tr-bult" tp:docExchangeId="de-bult-signed-be">
+      <tp:MessagingCharacteristics tp:syncReplyMode="none" tp:ackRequested="never" tp:ackSignatureRequested="never" tp:duplicateElimination="never"/>
+    </tp:DeliveryChannel>
+    <tp:DeliveryChannel tp:channelId="ch-bult-signed-ack" tp:transportId="tr-bult" tp:docExchangeId="de-bult-signed-rm">
+      <tp:MessagingCharacteristics tp:syncReplyMode="none" tp:ackRequested="always" tp:ackSignatureRequested="always" tp:duplicateElimination="always"/>
+    </tp:DeliveryChannel>
+    <tp:Transport tp:transportId="tr-bult">
+      <tp:TransportSender><tp:TransportProtocol tp:version="1.1">HTTP</tp:TransportProtocol></tp:TransportSender>
+      <tp:TransportReceiver>
+        <tp:TransportProtocol tp:version="1.1">HTTP</tp:TransportProtocol>
+        <tp:Endpoint tp:type="allPurpose" tp:uri="https://bult.bz:8844/services/ebms"/>
+      </tp:TransportReceiver>
+    </tp:Transport>
+    <tp:DocExchange tp:docExchangeId="de-bult-unsigned-be">
+      <tp:ebXMLSenderBinding tp:version="2.0"/>
+      <tp:ebXMLReceiverBinding tp:version="2.0"/>
+    </tp:DocExchange>
+    <tp:DocExchange tp:docExchangeId="de-bult-unsigned-rm">
+      <tp:ebXMLSenderBinding tp:version="2.0">
+        <tp:ReliableMessaging>
+          <tp:Retries>3</tp:Retries>
+          <tp:RetryInterval>PT1M</tp:RetryInterval>
+          <tp:MessageOrderSemantics>NotGuaranteed</tp:MessageOrderSemantics>
+        </tp:ReliableMessaging>
+      </tp:ebXMLSenderBinding>
+      <tp:ebXMLReceiverBinding tp:version="2.0">
+        <tp:ReliableMessaging>
+          <tp:Retries>3</tp:Retries>
+          <tp:RetryInterval>PT1M</tp:RetryInterval>
+          <tp:MessageOrderSemantics>NotGuaranteed</tp:MessageOrderSemantics>
+        </tp:ReliableMessaging>
+      </tp:ebXMLReceiverBinding>
+    </tp:DocExchange>
+    <tp:DocExchange tp:docExchangeId="de-bult-signed-be">
+      <tp:ebXMLSenderBinding tp:version="2.0">
+        <tp:SenderNonRepudiation>
+          <tp:NonRepudiationProtocol>http://www.w3.org/2000/09/xmldsig#</tp:NonRepudiationProtocol>
+          <tp:HashFunction>http://www.w3.org/2001/04/xmlenc#sha256</tp:HashFunction>
+          <tp:SignatureAlgorithm>http://www.w3.org/2001/04/xmldsig-more#rsa-sha256</tp:SignatureAlgorithm>
+          <tp:SigningCertificateRef tp:certId="cert-bult"/>
+        </tp:SenderNonRepudiation>
+      </tp:ebXMLSenderBinding>
+      <tp:ebXMLReceiverBinding tp:version="2.0">
+        <tp:ReceiverNonRepudiation>
+          <tp:NonRepudiationProtocol>http://www.w3.org/2000/09/xmldsig#</tp:NonRepudiationProtocol>
+          <tp:HashFunction>http://www.w3.org/2001/04/xmlenc#sha256</tp:HashFunction>
+          <tp:SignatureAlgorithm>http://www.w3.org/2001/04/xmldsig-more#rsa-sha256</tp:SignatureAlgorithm>
+          <tp:SigningSecurityDetailsRef tp:securityId="sec-ilt"/>
+        </tp:ReceiverNonRepudiation>
+      </tp:ebXMLReceiverBinding>
+    </tp:DocExchange>
+    <tp:DocExchange tp:docExchangeId="de-bult-signed-rm">
+      <tp:ebXMLSenderBinding tp:version="2.0">
+        <tp:ReliableMessaging>
+          <tp:Retries>3</tp:Retries>
+          <tp:RetryInterval>PT1M</tp:RetryInterval>
+          <tp:MessageOrderSemantics>NotGuaranteed</tp:MessageOrderSemantics>
+        </tp:ReliableMessaging>
+        <tp:SenderNonRepudiation>
+          <tp:NonRepudiationProtocol>http://www.w3.org/2000/09/xmldsig#</tp:NonRepudiationProtocol>
+          <tp:HashFunction>http://www.w3.org/2001/04/xmlenc#sha256</tp:HashFunction>
+          <tp:SignatureAlgorithm>http://www.w3.org/2001/04/xmldsig-more#rsa-sha256</tp:SignatureAlgorithm>
+          <tp:SigningCertificateRef tp:certId="cert-bult"/>
+        </tp:SenderNonRepudiation>
+      </tp:ebXMLSenderBinding>
+      <tp:ebXMLReceiverBinding tp:version="2.0">
+        <tp:ReliableMessaging>
+          <tp:Retries>3</tp:Retries>
+          <tp:RetryInterval>PT1M</tp:RetryInterval>
+          <tp:MessageOrderSemantics>NotGuaranteed</tp:MessageOrderSemantics>
+        </tp:ReliableMessaging>
+        <tp:ReceiverNonRepudiation>
+          <tp:NonRepudiationProtocol>http://www.w3.org/2000/09/xmldsig#</tp:NonRepudiationProtocol>
+          <tp:HashFunction>http://www.w3.org/2001/04/xmlenc#sha256</tp:HashFunction>
+          <tp:SignatureAlgorithm>http://www.w3.org/2001/04/xmldsig-more#rsa-sha256</tp:SignatureAlgorithm>
+          <tp:SigningSecurityDetailsRef tp:securityId="sec-ilt"/>
+        </tp:ReceiverNonRepudiation>
+      </tp:ebXMLReceiverBinding>
+    </tp:DocExchange>
+  </tp:PartyInfo>
+
+  <!-- ═══════════════ Inspectie Leefomgeving en Transport ═══════════════ -->
+  <tp:PartyInfo tp:partyName="Inspectie Leefomgeving en Transport" tp:defaultMshChannelId="ch-ilt-signed-ack" tp:defaultMshPackageId="pkg-default">
+    <tp:PartyId tp:type="urn:osb:oin">00000001851407742000</tp:PartyId>
+    <tp:PartyRef xlink:type="simple" xlink:href="https://www.ilent.nl"/>
+    <!-- Responder: ILT ontvangt Ping en TestService-acties van Bult, stuurt Pong -->
+    <tp:CollaborationRole>
+      <tp:ProcessSpecification tp:name="ILT-Test" tp:version="1.0" xlink:type="simple" xlink:href="http://test.ilent.nl/services/TestService"/>
+      <tp:Role tp:name="Responder" xlink:type="simple" xlink:href="http://test.ilent.nl/services/TestService#Responder"/>
+      <tp:ServiceBinding>
+        <tp:Service tp:type="string">urn:oasis:names:tc:ebxml-msg:service</tp:Service>
+        <tp:CanSend>
+          <tp:ThisPartyActionBinding tp:id="ab-ilt-snd-pong" tp:action="Pong" tp:packageId="pkg-default">
+            <tp:BusinessTransactionCharacteristics tp:isNonRepudiationRequired="false" tp:isAuthenticated="none" tp:isConfidential="none"/>
+            <tp:ChannelId>ch-ilt-unsigned-noack</tp:ChannelId>
+          </tp:ThisPartyActionBinding>
+          <tp:OtherPartyActionBinding>ab-bult-rcv-pong</tp:OtherPartyActionBinding>
+        </tp:CanSend>
+        <tp:CanReceive>
+          <tp:ThisPartyActionBinding tp:id="ab-ilt-rcv-ping" tp:action="Ping" tp:packageId="pkg-default">
+            <tp:BusinessTransactionCharacteristics tp:isNonRepudiationRequired="false" tp:isAuthenticated="none" tp:isConfidential="none"/>
+            <tp:ChannelId>ch-ilt-unsigned-noack</tp:ChannelId>
+          </tp:ThisPartyActionBinding>
+          <tp:OtherPartyActionBinding>ab-bult-snd-ping</tp:OtherPartyActionBinding>
+        </tp:CanReceive>
+      </tp:ServiceBinding>
+    </tp:CollaborationRole>
+    <tp:CollaborationRole>
+      <tp:ProcessSpecification tp:name="ILT-Test" tp:version="1.0" xlink:type="simple" xlink:href="http://test.ilent.nl/services/TestService"/>
+      <tp:Role tp:name="Responder" xlink:type="simple" xlink:href="http://test.ilent.nl/services/TestService#Responder"/>
+      <tp:ServiceBinding>
+        <tp:Service tp:type="string">http://test.ilent.nl/services/TestService</tp:Service>
+        <tp:CanReceive>
+          <tp:ThisPartyActionBinding tp:id="ab-ilt-rcv-u-noack" tp:action="TestUnsignedNoAck" tp:packageId="pkg-default">
+            <tp:BusinessTransactionCharacteristics tp:isNonRepudiationRequired="false" tp:isAuthenticated="none" tp:isConfidential="none"/>
+            <tp:ChannelId>ch-ilt-unsigned-noack</tp:ChannelId>
+          </tp:ThisPartyActionBinding>
+          <tp:OtherPartyActionBinding>ab-bult-snd-u-noack</tp:OtherPartyActionBinding>
+        </tp:CanReceive>
+        <tp:CanReceive>
+          <tp:ThisPartyActionBinding tp:id="ab-ilt-rcv-u-ack" tp:action="TestUnsignedWithAck" tp:packageId="pkg-default">
+            <tp:BusinessTransactionCharacteristics tp:isNonRepudiationRequired="false" tp:isAuthenticated="none" tp:isConfidential="none"/>
+            <tp:ChannelId>ch-ilt-unsigned-ack</tp:ChannelId>
+          </tp:ThisPartyActionBinding>
+          <tp:OtherPartyActionBinding>ab-bult-snd-u-ack</tp:OtherPartyActionBinding>
+        </tp:CanReceive>
+        <tp:CanReceive>
+          <tp:ThisPartyActionBinding tp:id="ab-ilt-rcv-s-noack" tp:action="TestSignedNoAck" tp:packageId="pkg-default">
+            <tp:BusinessTransactionCharacteristics tp:isNonRepudiationRequired="true" tp:isAuthenticated="persistent" tp:isConfidential="none"/>
+            <tp:ChannelId>ch-ilt-signed-noack</tp:ChannelId>
+          </tp:ThisPartyActionBinding>
+          <tp:OtherPartyActionBinding>ab-bult-snd-s-noack</tp:OtherPartyActionBinding>
+        </tp:CanReceive>
+        <tp:CanReceive>
+          <tp:ThisPartyActionBinding tp:id="ab-ilt-rcv-s-ack" tp:action="TestSignedWithAck" tp:packageId="pkg-default">
+            <tp:BusinessTransactionCharacteristics tp:isNonRepudiationRequired="true" tp:isAuthenticated="persistent" tp:isConfidential="none"/>
+            <tp:ChannelId>ch-ilt-signed-ack</tp:ChannelId>
+          </tp:ThisPartyActionBinding>
+          <tp:OtherPartyActionBinding>ab-bult-snd-s-ack</tp:OtherPartyActionBinding>
+        </tp:CanReceive>
+      </tp:ServiceBinding>
+    </tp:CollaborationRole>
+    <!-- Initiator: ILT start Ping en TestService-acties richting Bult, ontvangt Pong -->
+    <tp:CollaborationRole>
+      <tp:ProcessSpecification tp:name="ILT-Test" tp:version="1.0" xlink:type="simple" xlink:href="http://test.ilent.nl/services/TestService"/>
+      <tp:Role tp:name="Initiator" xlink:type="simple" xlink:href="http://test.ilent.nl/services/TestService#Initiator"/>
+      <tp:ServiceBinding>
+        <tp:Service tp:type="string">urn:oasis:names:tc:ebxml-msg:service</tp:Service>
+        <tp:CanSend>
+          <tp:ThisPartyActionBinding tp:id="ab-ilt-snd-ping" tp:action="Ping" tp:packageId="pkg-default">
+            <tp:BusinessTransactionCharacteristics tp:isNonRepudiationRequired="false" tp:isAuthenticated="none" tp:isConfidential="none"/>
+            <tp:ChannelId>ch-ilt-unsigned-noack</tp:ChannelId>
+          </tp:ThisPartyActionBinding>
+          <tp:OtherPartyActionBinding>ab-bult-rcv-ping</tp:OtherPartyActionBinding>
+        </tp:CanSend>
+        <tp:CanReceive>
+          <tp:ThisPartyActionBinding tp:id="ab-ilt-rcv-pong" tp:action="Pong" tp:packageId="pkg-default">
+            <tp:BusinessTransactionCharacteristics tp:isNonRepudiationRequired="false" tp:isAuthenticated="none" tp:isConfidential="none"/>
+            <tp:ChannelId>ch-ilt-unsigned-noack</tp:ChannelId>
+          </tp:ThisPartyActionBinding>
+          <tp:OtherPartyActionBinding>ab-bult-snd-pong</tp:OtherPartyActionBinding>
+        </tp:CanReceive>
+      </tp:ServiceBinding>
+    </tp:CollaborationRole>
+    <tp:CollaborationRole>
+      <tp:ProcessSpecification tp:name="ILT-Test" tp:version="1.0" xlink:type="simple" xlink:href="http://test.ilent.nl/services/TestService"/>
+      <tp:Role tp:name="Initiator" xlink:type="simple" xlink:href="http://test.ilent.nl/services/TestService#Initiator"/>
+      <tp:ServiceBinding>
+        <tp:Service tp:type="string">http://test.ilent.nl/services/TestService</tp:Service>
+        <tp:CanSend>
+          <tp:ThisPartyActionBinding tp:id="ab-ilt-snd-u-noack" tp:action="TestUnsignedNoAck" tp:packageId="pkg-default">
+            <tp:BusinessTransactionCharacteristics tp:isNonRepudiationRequired="false" tp:isAuthenticated="none" tp:isConfidential="none"/>
+            <tp:ChannelId>ch-ilt-unsigned-noack</tp:ChannelId>
+          </tp:ThisPartyActionBinding>
+          <tp:OtherPartyActionBinding>ab-bult-rcv-u-noack</tp:OtherPartyActionBinding>
+        </tp:CanSend>
+        <tp:CanSend>
+          <tp:ThisPartyActionBinding tp:id="ab-ilt-snd-u-ack" tp:action="TestUnsignedWithAck" tp:packageId="pkg-default">
+            <tp:BusinessTransactionCharacteristics tp:isNonRepudiationRequired="false" tp:isAuthenticated="none" tp:isConfidential="none"/>
+            <tp:ChannelId>ch-ilt-unsigned-ack</tp:ChannelId>
+          </tp:ThisPartyActionBinding>
+          <tp:OtherPartyActionBinding>ab-bult-rcv-u-ack</tp:OtherPartyActionBinding>
+        </tp:CanSend>
+        <tp:CanSend>
+          <tp:ThisPartyActionBinding tp:id="ab-ilt-snd-s-noack" tp:action="TestSignedNoAck" tp:packageId="pkg-default">
+            <tp:BusinessTransactionCharacteristics tp:isNonRepudiationRequired="true" tp:isAuthenticated="persistent" tp:isConfidential="none"/>
+            <tp:ChannelId>ch-ilt-signed-noack</tp:ChannelId>
+          </tp:ThisPartyActionBinding>
+          <tp:OtherPartyActionBinding>ab-bult-rcv-s-noack</tp:OtherPartyActionBinding>
+        </tp:CanSend>
+        <tp:CanSend>
+          <tp:ThisPartyActionBinding tp:id="ab-ilt-snd-s-ack" tp:action="TestSignedWithAck" tp:packageId="pkg-default">
+            <tp:BusinessTransactionCharacteristics tp:isNonRepudiationRequired="true" tp:isAuthenticated="persistent" tp:isConfidential="none"/>
+            <tp:ChannelId>ch-ilt-signed-ack</tp:ChannelId>
+          </tp:ThisPartyActionBinding>
+          <tp:OtherPartyActionBinding>ab-bult-rcv-s-ack</tp:OtherPartyActionBinding>
+        </tp:CanSend>
+      </tp:ServiceBinding>
+    </tp:CollaborationRole>
+    <tp:Certificate tp:certId="cert-ilt">
+      <ds:KeyInfo><ds:X509Data><ds:X509Certificate>MIIDxTCCAq2gAwIBAgIRAKbHRXPhkNqsoGdN2tAdTDUwDQYJKoZIhvcNAQENBQAwFzEVMBMGA1UEAwwMaWx0LmxvY2FsIENBMB4XDTI2MTEyMDExMTk0MFoXDTMxMTExOTExMTk0MFowfzELMAkGA1UEBhMCTkwxLDAqBgNVBAoMI0luc3BlY3RpZSBMZWVmb21nZXZpbmcgZW4gVHJhbnNwb3J0MSMwIQYDVQQDDBphcGktYWNjLnJlc291cmNlcy5pbGVudC5ubDEdMBsGA1UEBRMUMDAwMDAwMDE4NTE0MDc3NDIwMDAwggEiMA0GCSqGSIb3DQEBAQUAA4IBDwAwggEKAoIBAQC06wPxlv7yAEqF49UvY0oYJrgMPo+jxpQih2fmyaRq2pxvUGncOL7gnQvAgzdRX/AlaBI3v/DmQSJVFc1kvLwKEJHcylp3TeCtVQlmyRudVj1NGwfeTPYoRXDC4phM2+rwflwkeUCrCmyoY4oNzaNj0+FhAbyf4hDYr6pIPix4YtVh6qjbLlKmAbetFsANvoiW1TIujq544TlTk59IIUI5DEJVooXO4ex8tObYktTMAxMiOLoo9taen29aNLUm2kQlAzSPggqUF2lk7WrHxo6qTMsEafmhHz7zKGUVuQPjAv9Tuec8lzi9EH1OvRYX91yRFvWgdHA8LaU8aXGbUqSdAgMBAAGjgaMwgaAwCQYDVR0TBAIwADAdBgNVHQ4EFgQULrILuwqS3lDLA1COvQYPwWRlMIAwUgYDVR0jBEswSYAUtXddaplro5WNxJTOKWY1amiqyyehG6QZMBcxFTATBgNVBAMMDGlsdC5sb2NhbCBDQYIURIhOulZz7NZES8lWZRN0oDxEvm0wEwYDVR0lBAwwCgYIKwYBBQUHAwIwCwYDVR0PBAQDAgeAMA0GCSqGSIb3DQEBDQUAA4IBAQB35r+gqsMLthFiu91PrGxWHKxaHlD6BYDkb7rKxCvvQiXMFIF7R2nE++geoI3bCHaHr3A8p7Eml/p6YggumNZNPQn1nIhnunL+vPiRb9ngIHhsOEG8cn2At1GZm1tVwg9SOIZ20AUjaeF2t11Ge9kMLrozs27wbuzlTMaXikQxzileko8+jpoGIUgYQrI52mqKjA/Y2jBH7c95zh0NbGovf0heGqBLGi9/PoeVslltN2hhsibm65AWSz7ZjXP6cE3Tp1u52p6r2tfNUxFdvWp3QlF3ZBu30q61Mnd/piOcwvCsV7DW7IFuMv0UE28vCqgyAMJGP2vnHnHGj8GDkpk4</ds:X509Certificate></ds:X509Data></ds:KeyInfo>
+    </tp:Certificate>
+    <tp:SecurityDetails tp:securityId="sec-ilt">
+      <tp:TrustAnchors><tp:AnchorCertificateRef tp:certId="cert-ilt"/></tp:TrustAnchors>
+    </tp:SecurityDetails>
+    <tp:DeliveryChannel tp:channelId="ch-ilt-unsigned-noack" tp:transportId="tr-ilt" tp:docExchangeId="de-ilt-unsigned-be">
+      <tp:MessagingCharacteristics tp:syncReplyMode="none" tp:ackRequested="never" tp:ackSignatureRequested="never" tp:duplicateElimination="never"/>
+    </tp:DeliveryChannel>
+    <tp:DeliveryChannel tp:channelId="ch-ilt-unsigned-ack" tp:transportId="tr-ilt" tp:docExchangeId="de-ilt-unsigned-rm">
+      <tp:MessagingCharacteristics tp:syncReplyMode="none" tp:ackRequested="always" tp:ackSignatureRequested="never" tp:duplicateElimination="always"/>
+    </tp:DeliveryChannel>
+    <tp:DeliveryChannel tp:channelId="ch-ilt-signed-noack" tp:transportId="tr-ilt" tp:docExchangeId="de-ilt-signed-be">
+      <tp:MessagingCharacteristics tp:syncReplyMode="none" tp:ackRequested="never" tp:ackSignatureRequested="never" tp:duplicateElimination="never"/>
+    </tp:DeliveryChannel>
+    <tp:DeliveryChannel tp:channelId="ch-ilt-signed-ack" tp:transportId="tr-ilt" tp:docExchangeId="de-ilt-signed-rm">
+      <tp:MessagingCharacteristics tp:syncReplyMode="none" tp:ackRequested="always" tp:ackSignatureRequested="always" tp:duplicateElimination="always"/>
+    </tp:DeliveryChannel>
+    <tp:Transport tp:transportId="tr-ilt">
+      <tp:TransportSender><tp:TransportProtocol tp:version="1.1">HTTP</tp:TransportProtocol></tp:TransportSender>
+      <tp:TransportReceiver>
+        <tp:TransportProtocol tp:version="1.1">HTTP</tp:TransportProtocol>
+        <tp:Endpoint tp:type="allPurpose" tp:uri="https://api-acc.resources.ilent.nl/ebms/v2"/>
+      </tp:TransportReceiver>
+    </tp:Transport>
+    <tp:DocExchange tp:docExchangeId="de-ilt-unsigned-be">
+      <tp:ebXMLSenderBinding tp:version="2.0"/>
+      <tp:ebXMLReceiverBinding tp:version="2.0"/>
+    </tp:DocExchange>
+    <tp:DocExchange tp:docExchangeId="de-ilt-unsigned-rm">
+      <tp:ebXMLSenderBinding tp:version="2.0">
+        <tp:ReliableMessaging>
+          <tp:Retries>3</tp:Retries>
+          <tp:RetryInterval>PT1M</tp:RetryInterval>
+          <tp:MessageOrderSemantics>NotGuaranteed</tp:MessageOrderSemantics>
+        </tp:ReliableMessaging>
+      </tp:ebXMLSenderBinding>
+      <tp:ebXMLReceiverBinding tp:version="2.0">
+        <tp:ReliableMessaging>
+          <tp:Retries>3</tp:Retries>
+          <tp:RetryInterval>PT1M</tp:RetryInterval>
+          <tp:MessageOrderSemantics>NotGuaranteed</tp:MessageOrderSemantics>
+        </tp:ReliableMessaging>
+      </tp:ebXMLReceiverBinding>
+    </tp:DocExchange>
+    <tp:DocExchange tp:docExchangeId="de-ilt-signed-be">
+      <tp:ebXMLSenderBinding tp:version="2.0">
+        <tp:SenderNonRepudiation>
+          <tp:NonRepudiationProtocol>http://www.w3.org/2000/09/xmldsig#</tp:NonRepudiationProtocol>
+          <tp:HashFunction>http://www.w3.org/2001/04/xmlenc#sha256</tp:HashFunction>
+          <tp:SignatureAlgorithm>http://www.w3.org/2001/04/xmldsig-more#rsa-sha256</tp:SignatureAlgorithm>
+          <tp:SigningCertificateRef tp:certId="cert-ilt"/>
+        </tp:SenderNonRepudiation>
+      </tp:ebXMLSenderBinding>
+      <tp:ebXMLReceiverBinding tp:version="2.0">
+        <tp:ReceiverNonRepudiation>
+          <tp:NonRepudiationProtocol>http://www.w3.org/2000/09/xmldsig#</tp:NonRepudiationProtocol>
+          <tp:HashFunction>http://www.w3.org/2001/04/xmlenc#sha256</tp:HashFunction>
+          <tp:SignatureAlgorithm>http://www.w3.org/2001/04/xmldsig-more#rsa-sha256</tp:SignatureAlgorithm>
+          <tp:SigningSecurityDetailsRef tp:securityId="sec-bult"/>
+        </tp:ReceiverNonRepudiation>
+      </tp:ebXMLReceiverBinding>
+    </tp:DocExchange>
+    <tp:DocExchange tp:docExchangeId="de-ilt-signed-rm">
+      <tp:ebXMLSenderBinding tp:version="2.0">
+        <tp:ReliableMessaging>
+          <tp:Retries>3</tp:Retries>
+          <tp:RetryInterval>PT1M</tp:RetryInterval>
+          <tp:MessageOrderSemantics>NotGuaranteed</tp:MessageOrderSemantics>
+        </tp:ReliableMessaging>
+        <tp:SenderNonRepudiation>
+          <tp:NonRepudiationProtocol>http://www.w3.org/2000/09/xmldsig#</tp:NonRepudiationProtocol>
+          <tp:HashFunction>http://www.w3.org/2001/04/xmlenc#sha256</tp:HashFunction>
+          <tp:SignatureAlgorithm>http://www.w3.org/2001/04/xmldsig-more#rsa-sha256</tp:SignatureAlgorithm>
+          <tp:SigningCertificateRef tp:certId="cert-ilt"/>
+        </tp:SenderNonRepudiation>
+      </tp:ebXMLSenderBinding>
+      <tp:ebXMLReceiverBinding tp:version="2.0">
+        <tp:ReliableMessaging>
+          <tp:Retries>3</tp:Retries>
+          <tp:RetryInterval>PT1M</tp:RetryInterval>
+          <tp:MessageOrderSemantics>NotGuaranteed</tp:MessageOrderSemantics>
+        </tp:ReliableMessaging>
+        <tp:ReceiverNonRepudiation>
+          <tp:NonRepudiationProtocol>http://www.w3.org/2000/09/xmldsig#</tp:NonRepudiationProtocol>
+          <tp:HashFunction>http://www.w3.org/2001/04/xmlenc#sha256</tp:HashFunction>
+          <tp:SignatureAlgorithm>http://www.w3.org/2001/04/xmldsig-more#rsa-sha256</tp:SignatureAlgorithm>
+          <tp:SigningSecurityDetailsRef tp:securityId="sec-bult"/>
+        </tp:ReceiverNonRepudiation>
+      </tp:ebXMLReceiverBinding>
+    </tp:DocExchange>
+  </tp:PartyInfo>
+
+  <tp:SimplePart tp:id="sp-header" tp:mimetype="text/xml"/>
+  <tp:SimplePart tp:id="sp-payload" tp:mimetype="application/xml"/>
+  <tp:Packaging tp:id="pkg-default">
+    <tp:ProcessingCapabilities tp:parse="true" tp:generate="true"/>
+    <tp:CompositeList>
+      <tp:Composite tp:id="cmp-default" tp:mimetype="multipart/related" tp:mimeparameters="type=text/xml">
+        <tp:Constituent tp:idref="sp-header"/>
+        <tp:Constituent tp:idref="sp-payload"/>
+      </tp:Composite>
+    </tp:CompositeList>
+  </tp:Packaging>
+</tp:CollaborationProtocolAgreement>
