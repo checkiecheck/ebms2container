@@ -2,11 +2,13 @@ package nl.logius.ebms.orchestrator;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.xml.soap.*;
+import nl.logius.ebms.common.exception.EbmsException;
 import nl.logius.ebms.common.exception.XmlSecurityException;
 import nl.logius.ebms.common.model.amqp.AuditEvent;
 import nl.logius.ebms.common.model.amqp.EbmsAckEvent;
 import nl.logius.ebms.common.model.amqp.EbmsInboundMessage;
 import nl.logius.ebms.common.model.cpa.CpaDto;
+import nl.logius.ebms.common.model.cpa.PartnerCertificateDto;
 import nl.logius.ebms.common.model.ebxml.*;
 import nl.logius.ebms.orchestrator.config.RabbitMqConfig;
 import nl.logius.ebms.orchestrator.entity.EbmsMessageEntity;
@@ -16,16 +18,20 @@ import nl.logius.ebms.orchestrator.repository.EbmsMessageRepository;
 import nl.logius.ebms.orchestrator.service.CpaValidationResult;
 import nl.logius.ebms.orchestrator.service.CpaValidationService;
 import nl.logius.ebms.orchestrator.service.CryptoServiceClient;
+import nl.logius.ebms.orchestrator.service.InboundQueueRegistry;
 import nl.logius.ebms.orchestrator.service.OrchestratorService;
 import nl.logius.ebms.orchestrator.soap.SoapHelper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.InOrder;
+import org.springframework.amqp.core.AmqpAdmin;
 import org.springframework.amqp.core.Message;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -62,7 +68,7 @@ import static org.mockito.Mockito.*;
  * worden via {@code @MockitoBean} gesimuleerd. PostgreSQL en RabbitMQ draaien in
  * echte Testcontainers.
  */
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.NONE)
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @Testcontainers
 class InboundPipelineIntegrationTest {
 
@@ -101,6 +107,9 @@ class InboundPipelineIntegrationTest {
     @MockitoBean
     CryptoServiceClient cryptoServiceClient;
 
+    @MockitoBean
+    nl.logius.ebms.orchestrator.soap.OutboundSoapClient outboundSoapClient;
+
     @Autowired
     OrchestratorService orchestratorService;
 
@@ -109,6 +118,12 @@ class InboundPipelineIntegrationTest {
 
     @Autowired
     EbmsMessageRepository messageRepository;
+
+    @Autowired
+    AmqpAdmin amqpAdmin;
+
+    @LocalServerPort
+    int port;
 
     @Autowired
     RabbitTemplate rabbitTemplate;
@@ -139,6 +154,9 @@ class InboundPipelineIntegrationTest {
         when(cpaValidationService.validateCpaAndOin(any(), any()))
             .thenReturn(CpaValidationResult.success(
                 CpaDto.builder().cpaId(TEST_CPA_ID).status("ACTIVE").cpaXml("<cpa/>").build()));
+        when(cpaValidationService.getPartnerCertificates(TEST_CPA_ID, FROM_OIN)).thenReturn(List.of(
+            PartnerCertificateDto.builder().cpaId(TEST_CPA_ID).partyId(FROM_OIN)
+                .certificatePem("CERT-PEM").certificateUsage("SIGNING").build()));
     }
 
     // ═══════════════════════════════════════════════════════════════════════════
@@ -161,11 +179,12 @@ class InboundPipelineIntegrationTest {
 
         // Crypto: decrypt JA, verify NEE (geen handtekening op buitenste envelop)
         verify(cryptoServiceClient).decrypt(eq(encryptedSoap), anyString(), eq("msg-enc-001"));
-        verify(cryptoServiceClient, never()).verify(any(), any());
+        verify(cryptoServiceClient, never()).verifyAgainstCertificates(any(), any(), any());
 
         // DB: ontsleuteld bericht opgeslagen
         EbmsMessageEntity entity = messageRepository.findByMessageIdAndDirection("msg-enc-001", MessageDirection.INBOUND).orElseThrow();
-        assertThat(entity.getStatus()).isEqualTo(MessageStatus.PROCESSING);
+        assertThat(entity.getStatus()).isEqualTo(MessageStatus.DELIVERED);
+        assertThat(entity.getTargetQueue()).isEqualTo(SERVICE_QUEUE);
         assertThat(entity.getRawSoapXml()).isEqualTo(decryptedSoap);
         assertThat(entity.getDirection()).isEqualTo(MessageDirection.INBOUND);
         assertThat(entity.getCpaId()).isEqualTo(TEST_CPA_ID);
@@ -188,7 +207,8 @@ class InboundPipelineIntegrationTest {
     void processInboundMessage_signedBody_verifyCalledWithoutDecrypt() throws Exception {
         String signedSoap = buildSoapXml("msg-sig-001", true, false, false);
 
-        when(cryptoServiceClient.verify(eq(signedSoap), eq("msg-sig-001"))).thenReturn(true);
+        when(cryptoServiceClient.verifyAgainstCertificates(eq(signedSoap), eq("msg-sig-001"), anyList()))
+            .thenReturn(true);
 
         SOAPMessage request = parseSoap(signedSoap);
         EbxmlMessageHeader header = buildHeader("msg-sig-001", "conv-msg-sig-001", null);
@@ -197,11 +217,11 @@ class InboundPipelineIntegrationTest {
 
         // Crypto: verify JA (met originele SOAP), decrypt NEE
         verify(cryptoServiceClient, never()).decrypt(any(), any(), any());
-        verify(cryptoServiceClient).verify(eq(signedSoap), eq("msg-sig-001"));
+        verify(cryptoServiceClient).verifyAgainstCertificates(eq(signedSoap), eq("msg-sig-001"), anyList());
 
         // DB: originele (niet-gewijzigde) SOAP opgeslagen
         EbmsMessageEntity entity = messageRepository.findByMessageIdAndDirection("msg-sig-001", MessageDirection.INBOUND).orElseThrow();
-        assertThat(entity.getStatus()).isEqualTo(MessageStatus.PROCESSING);
+        assertThat(entity.getStatus()).isEqualTo(MessageStatus.DELIVERED);
         assertThat(entity.getRawSoapXml()).isEqualTo(signedSoap);
     }
 
@@ -220,7 +240,8 @@ class InboundPipelineIntegrationTest {
 
         when(cryptoServiceClient.decrypt(eq(encSignedSoap), anyString(), eq("msg-full-001")))
             .thenReturn(decryptedSoap);
-        when(cryptoServiceClient.verify(eq(decryptedSoap), eq("msg-full-001"))).thenReturn(true);
+        when(cryptoServiceClient.verifyAgainstCertificates(eq(decryptedSoap), eq("msg-full-001"), anyList()))
+            .thenReturn(true);
 
         SOAPMessage request = parseSoap(encSignedSoap);
         AckRequested ackRequested = AckRequested.builder().mustUnderstand(true).signed(false).build();
@@ -234,11 +255,11 @@ class InboundPipelineIntegrationTest {
         inOrder.verify(cryptoServiceClient)
             .decrypt(eq(encSignedSoap), anyString(), eq("msg-full-001"));
         inOrder.verify(cryptoServiceClient)
-            .verify(eq(decryptedSoap), eq("msg-full-001"));
+            .verifyAgainstCertificates(eq(decryptedSoap), eq("msg-full-001"), anyList());
 
         // DB: ontsleutelde SOAP opgeslagen, ackRequested=true
         EbmsMessageEntity entity = messageRepository.findByMessageIdAndDirection("msg-full-001", MessageDirection.INBOUND).orElseThrow();
-        assertThat(entity.getStatus()).isEqualTo(MessageStatus.PROCESSING);
+        assertThat(entity.getStatus()).isEqualTo(MessageStatus.DELIVERED);
         assertThat(entity.getRawSoapXml()).isEqualTo(decryptedSoap);
         assertThat(entity.isAckRequested()).isTrue();
 
@@ -288,7 +309,7 @@ class InboundPipelineIntegrationTest {
     void processInboundMessage_invalidSignature_persistsAsFailed() throws Exception {
         String signedSoap = buildSoapXml("msg-badsig-001", true, false, false);
 
-        when(cryptoServiceClient.verify(any(), any()))
+        when(cryptoServiceClient.verifyAgainstCertificates(any(), any(), anyList()))
             .thenThrow(new XmlSecurityException("Handtekening ongeldig: digest-mismatch"));
 
         SOAPMessage request = parseSoap(signedSoap);
@@ -371,7 +392,7 @@ class InboundPipelineIntegrationTest {
         orchestratorService.handleAcknowledgment("msg-ack-001");
 
         // DB: SENT → DELIVERED
-        EbmsMessageEntity updated = messageRepository.findByMessageIdAndDirection("msg-ack-001", MessageDirection.INBOUND).orElseThrow();
+        EbmsMessageEntity updated = messageRepository.findByMessageIdAndDirection("msg-ack-001", MessageDirection.OUTBOUND).orElseThrow();
         assertThat(updated.getStatus()).isEqualTo(MessageStatus.DELIVERED);
 
         // AMQP: EbmsAckEvent op ebms.ack.events
@@ -412,6 +433,239 @@ class InboundPipelineIntegrationTest {
     }
 
     // ═══════════════════════════════════════════════════════════════════════════
+    // Test 10 – Routering per service (echte broker)
+    // ═══════════════════════════════════════════════════════════════════════════
+
+    @Test
+    @DisplayName("Twee services: elk bericht belandt alleen op de eigen queue, met headers en target_queue; DLQ vangt afgewezen bericht")
+    void routing_twoServices_landInSeparateQueuesAndRejectsGoToDlq() throws Exception {
+        String svcA = "urn:test:service:route-a";
+        String svcB = "urn:test:service:route-b";
+        String queueA = InboundQueueRegistry.queueName(svcA);
+        String queueB = InboundQueueRegistry.queueName(svcB);
+
+        orchestratorService.processInboundMessage(parseSoap(buildSoapXml("msg-a-1", false, false, false)),
+            headerFor("msg-a-1", svcA, "TestAction", TO_OIN), "<raw/>", CLIENT_OIN);
+        orchestratorService.processInboundMessage(parseSoap(buildSoapXml("msg-b-1", false, false, false)),
+            headerFor("msg-b-1", svcB, "TestAction", TO_OIN), "<raw/>", CLIENT_OIN);
+
+        Message onA = rabbitTemplate.receive(queueA, 5_000);
+        Message onB = rabbitTemplate.receive(queueB, 5_000);
+        assertThat(onA).isNotNull();
+        assertThat(onB).isNotNull();
+        assertThat(onA.getMessageProperties().getHeaders())
+            .containsEntry("service", svcA).containsEntry("messageId", "msg-a-1")
+            .containsEntry("cpaId", TEST_CPA_ID);
+        assertThat(objectMapper.readValue(onB.getBody(), EbmsInboundMessage.class).getTargetQueue())
+            .isEqualTo(queueB);
+        assertThat(rabbitTemplate.receive(queueA, 300)).isNull();
+        assertThat(rabbitTemplate.receive(queueB, 300)).isNull();
+
+        assertThat(messageRepository.findByMessageIdAndDirection("msg-a-1", MessageDirection.INBOUND)
+            .orElseThrow().getTargetQueue()).isEqualTo(queueA);
+
+        // App wijst een bericht af (nack zonder requeue) -> eigen DLQ
+        orchestratorService.processInboundMessage(parseSoap(buildSoapXml("msg-a-2", false, false, false)),
+            headerFor("msg-a-2", svcA, "TestAction", TO_OIN), "<raw/>", CLIENT_OIN);
+        rabbitTemplate.execute(channel -> {
+            var response = channel.basicGet(queueA, false);
+            channel.basicNack(response.getEnvelope().getDeliveryTag(), false, false);
+            return null;
+        });
+        assertThat(rabbitTemplate.receive("ebms.inbound.dlq.svc." + svcA, 5_000)).isNotNull();
+    }
+
+    @Test
+    @DisplayName("Service niet in CPA (CanReceive): afgewezen als ValueNotRecognized, FAILED, en er wordt GEEN queue aangemaakt")
+    void routing_serviceNotInCpa_rejectedWithoutCreatingQueue() throws Exception {
+        String unknown = "urn:test:service:unknown";
+        when(cpaValidationService.getOutboundRoute(eq(TEST_CPA_ID), any(), any(), eq(unknown), any(), any(), any(), any()))
+            .thenThrow(new EbmsException("ROUTE_NOT_FOUND", "geen route"));
+
+        assertThatThrownBy(() -> orchestratorService.processInboundMessage(
+                parseSoap(buildSoapXml("msg-unk-1", false, false, false)),
+                headerFor("msg-unk-1", unknown, "TestAction", TO_OIN), "<raw/>", CLIENT_OIN))
+            .isInstanceOf(EbmsException.class)
+            .satisfies(e -> assertThat(((EbmsException) e).getErrorCode()).isEqualTo("ValueNotRecognized"));
+
+        assertThat(messageRepository.findByMessageIdAndDirection("msg-unk-1", MessageDirection.INBOUND)
+            .orElseThrow().getStatus()).isEqualTo(MessageStatus.FAILED);
+        assertThat(amqpAdmin.getQueueProperties(InboundQueueRegistry.queueName(unknown))).isNull();
+    }
+
+    @Test
+    @DisplayName("Async Pong (ebMS-systeemservice): PROCESSED, correleerbaar via RefToMessageId, nooit een BO-queue")
+    void routing_pong_isProcessedCorrelatedAndNeverQueued() throws Exception {
+        EbxmlMessageHeader pong = headerFor("pong-1", SoapHelper.EBXML_PING_SERVICE, "Pong", TO_OIN);
+        pong.getMessageInfo().setRefToMessageId("ping-1");
+
+        orchestratorService.processInboundMessage(
+            parseSoap(buildSoapXml("pong-1", false, false, false)), pong, "<raw/>", CLIENT_OIN);
+
+        EbmsMessageEntity stored = messageRepository
+            .findFirstByRefToMessageIdAndDirection("ping-1", MessageDirection.INBOUND).orElseThrow();
+        assertThat(stored.getStatus()).isEqualTo(MessageStatus.PROCESSED);
+        assertThat(stored.getTargetQueue()).isNull();
+        assertThat(amqpAdmin.getQueueProperties(InboundQueueRegistry.queueName(SoapHelper.EBXML_PING_SERVICE)))
+            .isNull();
+    }
+
+    @Test
+    @DisplayName("Queue verdwijnt na declaratie: broker geeft bericht terug -> TEMPORARY_FAILURE (geen ACK, geen verlies); retry herstelt")
+    void routing_queueDisappears_returnedThenRetrySucceeds() throws Exception {
+        String svc = "urn:test:service:vanishing";
+        String queue = InboundQueueRegistry.queueName(svc);
+        orchestratorService.processInboundMessage(parseSoap(buildSoapXml("msg-van-1", false, false, false)),
+            headerFor("msg-van-1", svc, "TestAction", TO_OIN), "<raw/>", CLIENT_OIN);
+        assertThat(rabbitTemplate.receive(queue, 5_000)).isNotNull();
+        amqpAdmin.deleteQueue(queue);
+
+        EbxmlMessageHeader second = headerFor("msg-van-2", svc, "TestAction", TO_OIN);
+        assertThatThrownBy(() -> orchestratorService.processInboundMessage(
+                parseSoap(buildSoapXml("msg-van-2", false, false, false)), second, "<raw/>", CLIENT_OIN))
+            .isInstanceOf(EbmsException.class)
+            .satisfies(e -> assertThat(((EbmsException) e).getErrorCode()).isEqualTo("TEMPORARY_FAILURE"));
+        EbmsMessageEntity afterFailure = messageRepository
+            .findByMessageIdAndDirection("msg-van-2", MessageDirection.INBOUND).orElseThrow();
+        assertThat(afterFailure.getStatus()).isEqualTo(MessageStatus.RECEIVED);
+
+        // Retry van de partner: queue wordt opnieuw gedeclareerd, bericht komt aan
+        orchestratorService.processInboundMessage(
+            parseSoap(buildSoapXml("msg-van-2", false, false, false)), second, "<raw/>", CLIENT_OIN);
+        assertThat(rabbitTemplate.receive(queue, 5_000)).isNotNull();
+        assertThat(messageRepository.findByMessageIdAndDirection("msg-van-2", MessageDirection.INBOUND)
+            .orElseThrow().getStatus()).isEqualTo(MessageStatus.DELIVERED);
+    }
+
+    @Test
+    @DisplayName("Volle queue (reject-publish): broker nack -> TEMPORARY_FAILURE (partner probeert opnieuw); na leegmaken slaagt de retry")
+    void routing_fullQueue_rejectPublishGivesTemporaryFailureThenRecovers() throws Exception {
+        String svc = "urn:test:service:full";
+        String queue = InboundQueueRegistry.queueName(svc);
+        ReflectionTestUtils.setField(inboundQueueRegistry, "maxLengthBytes", 6_000L);
+        try {
+            int accepted = 0;
+            String rejectedId = null;
+            for (int i = 0; i < 30 && rejectedId == null; i++) {
+                String id = "msg-full-" + i;
+                try {
+                    orchestratorService.processInboundMessage(parseSoap(buildSoapXml(id, false, false, false)),
+                        headerFor(id, svc, "TestAction", TO_OIN), "<raw/>", CLIENT_OIN);
+                    accepted++;
+                } catch (EbmsException e) {
+                    assertThat(e.getErrorCode()).isEqualTo("TEMPORARY_FAILURE");
+                    rejectedId = id;
+                }
+            }
+            assertThat(accepted).as("eerste berichten passen nog in de queue").isGreaterThan(0);
+            assertThat(rejectedId).as("de queue moet op enig moment vol raken").isNotNull();
+            assertThat(messageRepository.findByMessageIdAndDirection(rejectedId, MessageDirection.INBOUND)
+                .orElseThrow().getStatus()).isEqualTo(MessageStatus.RECEIVED);
+
+            drainQueue(queue);
+            orchestratorService.processInboundMessage(parseSoap(buildSoapXml(rejectedId, false, false, false)),
+                headerFor(rejectedId, svc, "TestAction", TO_OIN), "<raw/>", CLIENT_OIN);
+            assertThat(rabbitTemplate.receive(queue, 5_000)).isNotNull();
+        } finally {
+            ReflectionTestUtils.setField(inboundQueueRegistry, "maxLengthBytes", 0L);
+        }
+    }
+
+    // ═══════════════════════════════════════════════════════════════════════════
+    // Test 11 – Volledig HTTP-pad (CXF endpoint -> provider -> pipeline -> queue)
+    // ═══════════════════════════════════════════════════════════════════════════
+
+    @Test
+    @DisplayName("HTTP POST naar /services/ebms: business-bericht op service-queue; Pong via HTTP wordt PROCESSED en niet gequeued")
+    void http_businessMessageAndPong_flowThroughEndpoint() throws Exception {
+        String svc = "urn:test:service:http";
+        String businessXml = buildSoapXml("msg-http-1", svc, "TestAction", false, false, false);
+
+        assertThat(postSoap(businessXml).statusCode()).isEqualTo(200);
+
+        Message queued = rabbitTemplate.receive(InboundQueueRegistry.queueName(svc), 5_000);
+        assertThat(queued).isNotNull();
+        assertThat(objectMapper.readValue(queued.getBody(), EbmsInboundMessage.class).getMessageId())
+            .isEqualTo("msg-http-1");
+        assertThat(messageRepository.findByMessageIdAndDirection("msg-http-1", MessageDirection.INBOUND)
+            .orElseThrow().getStatus()).isEqualTo(MessageStatus.DELIVERED);
+
+        String pongXml = buildSoapXml("pong-http-1", SoapHelper.EBXML_PING_SERVICE, "Pong", false, false, false);
+        assertThat(postSoap(pongXml).statusCode()).isEqualTo(200);
+        assertThat(messageRepository.findByMessageIdAndDirection("pong-http-1", MessageDirection.INBOUND)
+            .orElseThrow().getStatus()).isEqualTo(MessageStatus.PROCESSED);
+        assertThat(amqpAdmin.getQueueProperties(InboundQueueRegistry.queueName(SoapHelper.EBXML_PING_SERVICE)))
+            .isNull();
+    }
+
+    @Test
+    @DisplayName("Round-trip: HTTP inbound -> service-queue -> BO-app antwoordt via outbound-queue -> verzonden naar partner, zelfde conversatie")
+    void roundTrip_inboundToBoAppAndOutboundReply() throws Exception {
+        String svc = "urn:test:service:roundtrip";
+        String queue = InboundQueueRegistry.queueName(svc);
+        String replyEndpoint = "https://partner.example/ebms";
+        when(cpaValidationService.getOutboundRoute(eq(TEST_CPA_ID), eq(TO_OIN), eq(FROM_OIN), eq(svc),
+                any(), eq("Reply"), any(), any()))
+            .thenReturn(nl.logius.ebms.common.model.cpa.OutboundRouteDto.builder()
+                .cpaId(TEST_CPA_ID).fromPartyId(TO_OIN).toPartyId(FROM_OIN).service(svc).action("Reply")
+                .fromRole("aanbieder").toRole("afnemer")
+                .channel(nl.logius.ebms.common.model.cpa.DeliveryChannelDto.builder()
+                    .cpaId(TEST_CPA_ID).partyId(FROM_OIN).channelId("ch-1").dkProfile("osb-be")
+                    .endpointUrl(replyEndpoint).persistDuration(86_400).build())
+                .build());
+
+        // 1. Partner levert aan via HTTP
+        assertThat(postSoap(buildSoapXml("rt-in-1", svc, "Request", false, false, false)).statusCode())
+            .isEqualTo(200);
+
+        // 2. BO-app leest van de service-queue en antwoordt via de outbound-queue
+        EbmsInboundMessage received = receiveFromQueue(queue, EbmsInboundMessage.class);
+        assertThat(received).isNotNull();
+        EbxmlMessageHeader reply = headerFor("rt-out-1", svc, "Reply", FROM_OIN);
+        reply.setConversationId(received.getConversationId());
+        reply.setFrom(List.of(PartyId.builder().value(TO_OIN).build()));
+        reply.getMessageInfo().setRefToMessageId(received.getMessageId());
+        rabbitTemplate.convertAndSend(RabbitMqConfig.EXCHANGE_EBMS, RabbitMqConfig.ROUTING_OUTBOUND,
+            nl.logius.ebms.common.model.amqp.EbmsOutboundMessage.builder()
+                .messageId("rt-out-1").header(reply).build());
+
+        // 3. Orchestrator verstuurt het antwoord naar het partner-endpoint
+        org.awaitility.Awaitility.await().atMost(java.time.Duration.ofSeconds(15)).untilAsserted(() ->
+            assertThat(messageRepository.findByMessageIdAndDirection("rt-out-1", MessageDirection.OUTBOUND)
+                .orElseThrow().getStatus()).isEqualTo(MessageStatus.DELIVERED));
+        var sentXml = org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(outboundSoapClient).send(eq(replyEndpoint), sentXml.capture(), eq(TEST_CPA_ID), eq(TO_OIN), eq(FROM_OIN));
+        assertThat(sentXml.getValue()).contains("rt-in-1", received.getConversationId());
+
+        // 4. Beide kanten staan in dezelfde conversatie in de berichtenhistorie
+        assertThat(messageRepository.findByConversationId(received.getConversationId()))
+            .extracting(EbmsMessageEntity::getDirection, EbmsMessageEntity::getStatus)
+            .containsExactlyInAnyOrder(
+                tuple(MessageDirection.INBOUND, MessageStatus.DELIVERED),
+                tuple(MessageDirection.OUTBOUND, MessageStatus.DELIVERED));
+    }
+
+    private java.net.http.HttpResponse<String> postSoap(String xml) throws Exception {
+        return java.net.http.HttpClient.newHttpClient().send(
+            java.net.http.HttpRequest.newBuilder(
+                    java.net.URI.create("http://localhost:" + port + "/services/ebms"))
+                .header("Content-Type", "text/xml; charset=UTF-8")
+                .header("SOAPAction", "\"ebXML\"")
+                .header("X-Forwarded-Client-OIN", CLIENT_OIN)
+                .POST(java.net.http.HttpRequest.BodyPublishers.ofString(xml))
+                .build(),
+            java.net.http.HttpResponse.BodyHandlers.ofString());
+    }
+
+    private EbxmlMessageHeader headerFor(String messageId, String service, String action, String toParty) {
+        EbxmlMessageHeader header = buildHeader(messageId, "conv-" + messageId, null);
+        header.setService(ServiceType.builder().value(service).build());
+        header.setAction(action);
+        header.setTo(List.of(PartyId.builder().value(toParty).build()));
+        return header;
+    }
+
+    // ═══════════════════════════════════════════════════════════════════════════
     // Bouw-helpers voor SOAP-berichten
     // ═══════════════════════════════════════════════════════════════════════════
 
@@ -424,6 +678,11 @@ class InboundPipelineIntegrationTest {
      * @param withAck   voeg {@code AckRequested} toe in de SOAP-header
      */
     private String buildSoapXml(String messageId, boolean withSig,
+                                  boolean withEnc, boolean withAck) throws Exception {
+        return buildSoapXml(messageId, "urn:test:service", "TestAction", withSig, withEnc, withAck);
+    }
+
+    private String buildSoapXml(String messageId, String service, String action, boolean withSig,
                                   boolean withEnc, boolean withAck) throws Exception {
         MessageFactory mf   = MessageFactory.newInstance();
         SOAPMessage   msg   = mf.createMessage();
@@ -448,9 +707,9 @@ class InboundPipelineIntegrationTest {
         mh.addChildElement("ConversationId", "eb", NS).addTextNode("conv-" + messageId);
 
         SOAPElement svc = mh.addChildElement("Service", "eb", NS);
-        svc.addTextNode("urn:test:service");
+        svc.addTextNode(service);
 
-        mh.addChildElement("Action", "eb", NS).addTextNode("TestAction");
+        mh.addChildElement("Action", "eb", NS).addTextNode(action);
 
         SOAPElement mi = mh.addChildElement("MessageData", "eb", NS);
         mi.addChildElement("Timestamp", "eb", NS).addTextNode(Instant.now().toString());

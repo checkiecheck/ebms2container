@@ -58,7 +58,7 @@ import static org.mockito.Mockito.*;
  * <p>HTTP-afhankelijkheden ({@link CpaChannelCacheService}, {@link OutboundSoapClient},
  * {@link CryptoServiceClient}) worden via {@code @MockitoBean} gesimuleerd.
  */
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.NONE)
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @Testcontainers
 class OutboundPipelineIntegrationTest {
 
@@ -129,7 +129,7 @@ class OutboundPipelineIntegrationTest {
         when(outboundSoapClient.send(anyString(), anyString(), anyString(), anyString(), anyString())).thenReturn(null);
 
         // Standaard: sign-mock geeft gemarkeerde XML terug voor traceerbaarheid
-        when(cryptoServiceClient.sign(anyString(), anyString(), anyString()))
+        when(cryptoServiceClient.sign(anyString(), anyString(), anyString(), any(), any()))
             .thenAnswer(inv -> "SIGNED:" + inv.<String>getArgument(0));
 
         // Standaard: encrypt-mock geeft gemarkeerde XML terug
@@ -206,7 +206,7 @@ class OutboundPipelineIntegrationTest {
         awaitStatus(msgId, MessageStatus.DELIVERED);
 
         // Sign: één keer aangeroepen met standaard signing-alias
-        verify(cryptoServiceClient).sign(anyString(), eq("signing-key"), eq(msgId));
+        verify(cryptoServiceClient).sign(anyString(), eq("signing-key"), eq(msgId), any(), any());
         verify(cryptoServiceClient, never()).encrypt(any(), any(), any());
 
         // Verstuurde SOAP bevat de ondertekende inhoud
@@ -228,7 +228,7 @@ class OutboundPipelineIntegrationTest {
 
         awaitStatus(msgId, MessageStatus.SENT);
 
-        verify(cryptoServiceClient).sign(anyString(), eq("signing-key"), eq(msgId));
+        verify(cryptoServiceClient).sign(anyString(), eq("signing-key"), eq(msgId), any(), any());
         verify(cryptoServiceClient, never()).encrypt(any(), any(), any());
 
         EbmsMessageEntity entity = messageRepository.findByMessageIdAndDirection(msgId, MessageDirection.OUTBOUND).orElseThrow();
@@ -251,7 +251,7 @@ class OutboundPipelineIntegrationTest {
 
         // Volgorde gegarandeerd: sign → encrypt
         InOrder inOrder = inOrder(cryptoServiceClient);
-        inOrder.verify(cryptoServiceClient).sign(anyString(), eq("signing-key"), eq(msgId));
+        inOrder.verify(cryptoServiceClient).sign(anyString(), eq("signing-key"), eq(msgId), any(), any());
         inOrder.verify(cryptoServiceClient).encrypt(anyString(), eq(TO_OIN), eq(msgId));
 
         // De verstuurde XML is het resultaat van encrypt(sign(soapXml)):
@@ -299,24 +299,21 @@ class OutboundPipelineIntegrationTest {
     // ═══════════════════════════════════════════════════════════════════════════
 
     @Test
-    @DisplayName("EbmsException bij eerste send: bericht gerequeued, tweede poging succesvol → status DELIVERED")
-    void outbound_sendThrowsEbmsException_messageRequeuedStatusNotDelivered() {
+    @DisplayName("Tijdelijke verzendfout: bericht wordt FAILED geregistreerd en ge-ACK't (de DB-scheduler publiceert opnieuw), geen DLQ")
+    void outbound_sendThrowsEbmsException_messageRegisteredFailedForSchedulerRetry() {
         String msgId = "out-err-001";
         configureChannel("osb-be");
 
-        // Eerste aanroep gooit exception, tweede succesvol (simuleert transient fout)
         when(outboundSoapClient.send(anyString(), anyString(), anyString(), anyString(), anyString()))
             .thenThrow(new nl.logius.ebms.common.exception.EbmsException("CONNECTION_ERROR",
-                "Simuleer verbindingsfout"))
-            .thenReturn(null);
+                "Simuleer verbindingsfout"));
 
         publish(buildOutboundMessage(msgId, false, false));
 
-        // Na retry: bericht alsnog DELIVERED (tweede poging slaagt)
-        awaitStatus(msgId, MessageStatus.DELIVERED);
+        awaitStatus(msgId, MessageStatus.FAILED);
 
-        // send moet precies twee keer aangeroepen zijn
-        verify(outboundSoapClient, times(2)).send(eq(ENDPOINT), anyString(), anyString(), anyString(), anyString());
+        verify(outboundSoapClient, times(1)).send(eq(ENDPOINT), anyString(), anyString(), anyString(), anyString());
+        assertThat(rabbitTemplate.receive(RabbitMqConfig.QUEUE_DLQ, 500)).isNull();
     }
 
     // ═══════════════════════════════════════════════════════════════════════════

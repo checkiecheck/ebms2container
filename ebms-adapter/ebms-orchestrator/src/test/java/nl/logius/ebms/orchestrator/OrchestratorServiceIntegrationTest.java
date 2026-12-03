@@ -32,7 +32,7 @@ import static org.mockito.Mockito.*;
  * <p>Getest: retry-scheduler, TTL-expiry en berichtpersistentie.
  * {@link CpaValidationService} is gemockt om HTTP-afhankelijkheid te vermijden.
  */
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.NONE)
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @Testcontainers
 class OrchestratorServiceIntegrationTest {
 
