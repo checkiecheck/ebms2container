@@ -60,6 +60,8 @@ import static org.mockito.Mockito.when;
 class OutboundMessageServiceRollbackTest {
 
     @Mock CpaChannelCacheService        cpaChannelCacheService;
+    @Mock CpaValidationService          cpaValidationService;
+    @Mock OrchestratorService           orchestratorService;
     @Mock CryptoServiceClient           cryptoServiceClient;
     @Mock OutboundSoapClient            outboundSoapClient;
     @Mock SoapHelper                    soapHelper;
@@ -74,6 +76,8 @@ class OutboundMessageServiceRollbackTest {
     @BeforeEach
     void setUp() throws Exception {
         ReflectionTestUtils.setField(service, "defaultSigningKeyAlias", "signing-key");
+        when(cpaValidationService.validateCpaAndOin(anyString(), any()))
+            .thenReturn(CpaValidationResult.success(null));
 
         EbxmlMessageHeader header = EbxmlMessageHeader.builder()
             .cpaId("cpa-1")
@@ -291,6 +295,75 @@ class OutboundMessageServiceRollbackTest {
 
         verifyNoInteractions(trackingService);
         verify(amqpChannel, times(1)).basicNack(anyLong(), anyBoolean(), eq(false));
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // (E) Pariteit met inbound: CPA-status en synchrone ACK
+    // ─────────────────────────────────────────────────────────────────────────
+
+    @Test
+    @DisplayName("Niet-actieve CPA -> CPA_NOT_ACTIVE: markFailed, nack(requeue=false), niets verzonden")
+    void inactiveCpa_isRejected_nonRetryable() throws Exception {
+        when(cpaValidationService.validateCpaAndOin(anyString(), any()))
+            .thenReturn(CpaValidationResult.failure("CPA is niet actief (status=SUSPENDED)"));
+
+        service.handleOutboundMessage(outboundMessage, amqpChannel, 5L);
+
+        verify(trackingService).markFailed(eq("msg-42"), org.mockito.ArgumentMatchers.contains("CPA_NOT_ACTIVE"));
+        verify(outboundSoapClient, never()).send(anyString(), anyString(), anyString(), anyString(), anyString());
+        verify(amqpChannel).basicNack(anyLong(), anyBoolean(), eq(false));
+    }
+
+    @Test
+    @DisplayName("cpa-service onbereikbaar bij CPA-check -> herstelbaar (ack), niet permanent")
+    void cpaServiceUnavailable_isRetryable() throws Exception {
+        when(cpaValidationService.validateCpaAndOin(anyString(), any()))
+            .thenReturn(CpaValidationResult.serviceUnavailable("timeout"));
+
+        service.handleOutboundMessage(outboundMessage, amqpChannel, 6L);
+
+        verify(trackingService).markFailed(eq("msg-42"), org.mockito.ArgumentMatchers.contains("TEMPORARY_FAILURE"));
+        verify(amqpChannel).basicAck(anyLong(), anyBoolean());
+        verify(amqpChannel, never()).basicNack(anyLong(), anyBoolean(), anyBoolean());
+    }
+
+    @Test
+    @DisplayName("Synchrone ACK in de HTTP-respons -> zelfde ACK-afhandeling als een async ACK")
+    void synchronousAck_isHandledLikeAsyncAck() throws Exception {
+        SOAPMessage response = mock(SOAPMessage.class);
+        jakarta.xml.soap.SOAPHeader soapHeader = mock(jakarta.xml.soap.SOAPHeader.class);
+        when(response.getSOAPHeader()).thenReturn(soapHeader);
+        when(outboundSoapClient.send(anyString(), anyString(), anyString(), anyString(), anyString()))
+            .thenReturn(response);
+        when(soapHelper.isAcknowledgment(soapHeader)).thenReturn(true);
+        when(soapHelper.parseRefToMessageId(soapHeader)).thenReturn("msg-42");
+        when(soapHelper.soapToString(response)).thenReturn("<ack/>");
+        when(soapHelper.hasSignature(response)).thenReturn(false);
+        when(soapHelper.parseMessageHeader(soapHeader)).thenReturn(EbxmlMessageHeader.builder()
+            .cpaId("cpa-1")
+            .from(List.of(PartyId.builder().value("00000000000000000002").build()))
+            .messageInfo(MessageInfo.builder().messageId("ack-1").build())
+            .build());
+
+        service.handleOutboundMessage(outboundMessage, amqpChannel, 7L);
+
+        verify(orchestratorService).handleSynchronousAcknowledgment(
+            "msg-42", "<ack/>", "ack-1", false, "cpa-1", "00000000000000000002");
+    }
+
+    @Test
+    @DisplayName("Synchrone respons die geen ACK is -> geen ACK-afhandeling")
+    void synchronousNonAckResponse_isNotHandledAsAck() throws Exception {
+        SOAPMessage response = mock(SOAPMessage.class);
+        jakarta.xml.soap.SOAPHeader soapHeader = mock(jakarta.xml.soap.SOAPHeader.class);
+        when(response.getSOAPHeader()).thenReturn(soapHeader);
+        when(outboundSoapClient.send(anyString(), anyString(), anyString(), anyString(), anyString()))
+            .thenReturn(response);
+        when(soapHelper.isAcknowledgment(soapHeader)).thenReturn(false);
+
+        service.handleOutboundMessage(outboundMessage, amqpChannel, 8L);
+
+        verifyNoInteractions(orchestratorService);
     }
 
     // ─────────────────────────────────────────────────────────────────────────

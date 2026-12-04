@@ -283,6 +283,8 @@ class DirectionAwareTrackingAndErrorListTest {
     class OutboundMessageServiceTests {
 
         @Mock CpaChannelCacheService        cpaChannelCacheService;
+        @Mock CpaValidationService          cpaValidationService;
+        @Mock OrchestratorService           orchestratorService;
         @Mock CryptoServiceClient           cryptoServiceClient;
         @Mock OutboundSoapClient            outboundSoapClient;
         @Mock SoapHelper                    soapHelper;
@@ -297,6 +299,8 @@ class DirectionAwareTrackingAndErrorListTest {
         @BeforeEach
         void setUp() {
             ReflectionTestUtils.setField(service, "defaultSigningKeyAlias", "signing-key");
+            when(cpaValidationService.validateCpaAndOin(anyString(), any()))
+                .thenReturn(CpaValidationResult.success(null));
 
             EbxmlMessageHeader header = EbxmlMessageHeader.builder()
                 .cpaId("cpa-1").conversationId("conv-1")

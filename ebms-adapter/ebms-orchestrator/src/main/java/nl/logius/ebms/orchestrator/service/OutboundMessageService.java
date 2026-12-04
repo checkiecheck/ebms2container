@@ -1,6 +1,7 @@
 package nl.logius.ebms.orchestrator.service;
 
 import com.rabbitmq.client.Channel;
+import jakarta.xml.soap.SOAPHeader;
 import jakarta.xml.soap.SOAPMessage;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -41,6 +42,8 @@ public class OutboundMessageService {
             "CHANNEL_NOT_FOUND",
             "INVALID_HEADER",
             "CPA_NOT_FOUND",
+            // Geschorste/onbekende CPA: pas na heractivering kan dit weer, niet door opnieuw aanbieden.
+            "CPA_NOT_ACTIVE",
             "ROUTE_NOT_FOUND",
             "ROUTE_AMBIGUOUS",
             "CPA_ROUTE_INVALID",
@@ -56,6 +59,8 @@ public class OutboundMessageService {
     );
 
     private final CpaChannelCacheService cpaChannelCacheService;
+    private final CpaValidationService cpaValidationService;
+    private final OrchestratorService orchestratorService;
     private final CryptoServiceClient cryptoServiceClient;
     private final OutboundSoapClient outboundSoapClient;
     private final SoapHelper soapHelper;
@@ -99,7 +104,10 @@ public class OutboundMessageService {
             String service = extractService(header);
             String action = requireHeaderValue("Action", header.getAction());
 
-            // ── 1. Volledige CPA-route ophalen en rollen toepassen ─────────
+            // ── 1. CPA moet actief zijn (zelfde eis als bij inkomend verkeer) ─
+            requireActiveCpa(cpaId);
+
+            // ── 1b. Volledige CPA-route ophalen en rollen toepassen ────────
             OutboundRouteDto route = cpaChannelCacheService.getOutboundRoute(
                 cpaId, fromPartyId, toPartyId, service, header.getService().getType(), action,
                 header.getFromRole(), header.getToRole());
@@ -108,7 +116,7 @@ public class OutboundMessageService {
             EbxmlProfile profile = EbxmlProfile.fromCode(channel.getDkProfile());
             boolean requireAck = profile.hasReliableMessaging();
             boolean awaitAsyncSignal = isAsyncReplyMode(channel);
-            boolean requireSignature = route.isSignatureRequired() || profile.requiresSigning();
+            boolean requireSignature = CpaSignaturePolicy.requiresSignature(route);
 
             // ── 2. SOAP-envelop opbouwen ──────────────────────────────────
             SOAPMessage soapMsg = soapHelper.buildOutboundSoap(header, requireAck);
@@ -134,12 +142,16 @@ public class OutboundMessageService {
             trackingService.createOrUpdateProcessing(messageId, message, header, rawSoapXml, channel);
 
             // ── 6. Versturen via CXF SOAP-client ──────────────────────────
-            outboundSoapClient.send(channel.getEndpointUrl(), rawSoapXml, cpaId, fromPartyId, toPartyId);
+            SOAPMessage response = outboundSoapClient.send(
+                channel.getEndpointUrl(), rawSoapXml, cpaId, fromPartyId, toPartyId);
 
             // ── 7. Status-machine bijwerken ────────────────────────────────
             trackingService.markSentOrDelivered(messageId, requireAck || awaitAsyncSignal);
             log.info("[OUTBOUND] Verzonden ({}): messageId={}",
                 requireAck || awaitAsyncSignal ? "wacht op async MSH-signaal" : "BE – DELIVERED", messageId);
+
+            // ── 7b. Synchrone ACK in de HTTP-respons: zelfde afhandeling als een async ACK ─
+            handleSynchronousAck(response, messageId);
 
             // ── 8. Audit-event publiceren ──────────────────────────────────
             publishAudit(AuditEvent.builder()
@@ -178,6 +190,52 @@ public class OutboundMessageService {
     }
 
     // ── Interne helpers ───────────────────────────────────────────────────────
+
+    /**
+     * Een geschorste of onbekende CPA mag geen berichten meer versturen. Is cpa-service tijdelijk
+     * onbereikbaar, dan blijft de fout herstelbaar (TEMPORARY_FAILURE) i.p.v. permanent.
+     */
+    private void requireActiveCpa(String cpaId) {
+        CpaValidationResult result = cpaValidationService.validateCpaAndOin(cpaId, null);
+        if (result.isValid()) {
+            return;
+        }
+        throw new EbmsException(
+            result.isServiceUnavailable() ? "TEMPORARY_FAILURE" : "CPA_NOT_ACTIVE",
+            result.getErrorMessage());
+    }
+
+    /**
+     * Een ACK die als HTTP-respons op ons bericht terugkomt, krijgt dezelfde afhandeling (koppeling
+     * aan het origineel, handtekeningeis) als een asynchroon binnengekomen ACK. Het bericht zelf is
+     * dan al verzonden: een fout hier mag het nooit alsnog op FAILED zetten.
+     */
+    private void handleSynchronousAck(SOAPMessage response, String messageId) {
+        if (response == null) {
+            return;
+        }
+        try {
+            SOAPHeader soapHeader = response.getSOAPHeader();
+            if (soapHeader == null || !soapHelper.isAcknowledgment(soapHeader)) {
+                return;
+            }
+            EbxmlMessageHeader ack = soapHelper.parseMessageHeader(soapHeader);
+            String senderPartyId = ack != null && ack.getFrom() != null && !ack.getFrom().isEmpty()
+                ? ack.getFrom().get(0).getValue() : null;
+            String ackMessageId = ack != null && ack.getMessageInfo() != null
+                ? ack.getMessageInfo().getMessageId() : null;
+            orchestratorService.handleSynchronousAcknowledgment(
+                soapHelper.parseRefToMessageId(soapHeader),
+                soapHelper.soapToString(response),
+                ackMessageId,
+                soapHelper.hasSignature(response),
+                ack != null ? ack.getCpaId() : null,
+                senderPartyId);
+        } catch (Exception e) {
+            log.warn("[OUTBOUND] Synchrone ACK niet verwerkt, bericht blijft SENT: messageId={} reden={}",
+                messageId, e.getMessage());
+        }
+    }
 
     /**
      * Conform ebMS2 (ISO 15000-2) hoort de verzendende MSH (dus wij) de MessageId toe te kennen.

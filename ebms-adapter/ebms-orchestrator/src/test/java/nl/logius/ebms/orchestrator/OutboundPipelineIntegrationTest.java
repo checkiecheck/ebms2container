@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import nl.logius.ebms.common.model.amqp.AuditEvent;
 import nl.logius.ebms.common.model.amqp.EbmsOutboundMessage;
 import nl.logius.ebms.common.model.cpa.DeliveryChannelDto;
+import nl.logius.ebms.common.model.cpa.CpaDto;
 import nl.logius.ebms.common.model.cpa.OutboundRouteDto;
 import nl.logius.ebms.common.model.ebxml.*;
 import nl.logius.ebms.orchestrator.config.RabbitMqConfig;
@@ -12,6 +13,8 @@ import nl.logius.ebms.orchestrator.entity.MessageDirection;
 import nl.logius.ebms.orchestrator.entity.MessageStatus;
 import nl.logius.ebms.orchestrator.repository.EbmsMessageRepository;
 import nl.logius.ebms.orchestrator.service.CpaChannelCacheService;
+import nl.logius.ebms.orchestrator.service.CpaValidationResult;
+import nl.logius.ebms.orchestrator.service.CpaValidationService;
 import nl.logius.ebms.orchestrator.service.CryptoServiceClient;
 import nl.logius.ebms.orchestrator.soap.OutboundSoapClient;
 import org.junit.jupiter.api.BeforeEach;
@@ -99,6 +102,9 @@ class OutboundPipelineIntegrationTest {
     @MockitoBean
     CryptoServiceClient cryptoServiceClient;
 
+    @MockitoBean
+    CpaValidationService cpaValidationService;
+
     // ── Spring beans ──────────────────────────────────────────────────────────
 
     @Autowired
@@ -125,6 +131,10 @@ class OutboundPipelineIntegrationTest {
         drainQueue(RabbitMqConfig.QUEUE_AUDIT);
         drainQueue(RabbitMqConfig.QUEUE_DLQ);
 
+        // Standaard: CPA is actief (zelfde eis als bij inkomend verkeer)
+        when(cpaValidationService.validateCpaAndOin(anyString(), any()))
+            .thenReturn(CpaValidationResult.success(
+                CpaDto.builder().cpaId(CPA_ID).status("ACTIVE").cpaXml("<cpa/>").build()));
         // Standaard: send retourneert null (return-waarde niet gebruikt door service)
         when(outboundSoapClient.send(anyString(), anyString(), anyString(), anyString(), anyString())).thenReturn(null);
 

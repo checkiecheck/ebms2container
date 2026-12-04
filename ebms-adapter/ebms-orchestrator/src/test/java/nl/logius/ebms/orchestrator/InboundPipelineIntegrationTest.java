@@ -389,7 +389,8 @@ class InboundPipelineIntegrationTest {
         // Opslaan van een eerder verzonden rm-bericht (status=SENT)
         messageRepository.save(buildSentOutboundEntity("msg-ack-001"));
 
-        orchestratorService.handleAcknowledgment("msg-ack-001");
+        orchestratorService.handleAcknowledgment(
+            "msg-ack-001", null, "ack-001", false, TEST_CPA_ID, TO_OIN, TO_OIN);
 
         // DB: SENT → DELIVERED
         EbmsMessageEntity updated = messageRepository.findByMessageIdAndDirection("msg-ack-001", MessageDirection.OUTBOUND).orElseThrow();
@@ -408,7 +409,8 @@ class InboundPipelineIntegrationTest {
     @DisplayName("ACK voor niet-SENT bericht: geen DB-mutatie, geen exception (dubbele ACK)")
     void handleAcknowledgment_unknownMessageId_noExceptionNoStateChange() {
         // Bericht bestaat niet in DB
-        assertThatCode(() -> orchestratorService.handleAcknowledgment("msg-nonexistent-001"))
+        assertThatCode(() -> orchestratorService.handleAcknowledgment(
+            "msg-nonexistent-001", null, "ack-x", false, TEST_CPA_ID, TO_OIN, TO_OIN))
             .doesNotThrowAnyException();
     }
 

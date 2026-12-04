@@ -54,6 +54,7 @@ public class OrchestratorService {
     private final RabbitTemplate        rabbitTemplate;
     private final SoapHelper            soapHelper;
     private final CpaValidationService  cpaValidationService;
+    private final CpaChannelCacheService cpaChannelCacheService;
     private final CryptoServiceClient   cryptoServiceClient;
     private final RetryProperties       retryProperties;
     private final InboundMessageTrackingService trackingService;
@@ -347,46 +348,111 @@ public class OrchestratorService {
         SoapHelper.EbxmlError ebxmlError = soapHelper.parseErrorList(request);
         String errorCode = ebxmlError != null ? ebxmlError.errorCode() : "EBXML_ERROR";
         String description = ebxmlError != null ? ebxmlError.description() : "Async MessageError ontvangen";
+
+        String senderPartyId = header.getFrom() != null && !header.getFrom().isEmpty()
+            ? header.getFrom().get(0).getValue() : null;
+        boolean fromOriginalRecipient = messageRepository
+            .findByMessageIdAndDirection(refToMessageId, MessageDirection.OUTBOUND)
+            .map(original -> isSignalFromOriginalRecipient(original, header.getCpaId(), senderPartyId))
+            .orElse(false);
+        if (!fromOriginalRecipient) {
+            ignoreSignal("MessageError", refToMessageId, header.getCpaId(), header.getClientOin(),
+                "afzender of CPA komt niet overeen met het oorspronkelijke uitgaande bericht");
+            return;
+        }
+
         outboundTrackingService.markFailed(refToMessageId,
             "[PARTNER_REJECTED] Async ebXML MessageError: [" + errorCode + "] " + description);
         log.warn("[MESSAGE-ERROR] Outbound bericht {} gemarkeerd als FAILED: [{}] {}",
             refToMessageId, errorCode, description);
     }
 
+    /**
+     * Een ACK of MessageError mag alleen een uitgaand bericht beïnvloeden als het komt van de
+     * oorspronkelijke ontvanger, onder dezelfde CPA als waarmee het bericht is verzonden.
+     */
+    private boolean isSignalFromOriginalRecipient(EbmsMessageEntity original, String cpaId, String senderPartyId) {
+        return cpaId != null && cpaId.equals(original.getCpaId())
+            && senderPartyId != null && senderPartyId.equals(original.getToPartyId());
+    }
+
+    /**
+     * Een afgewezen signaal wordt stil genegeerd (geen foutrespons aan de afzender, zodat een
+     * aanvaller geen feedback krijgt); wel WARN-log en audit-event.
+     */
+    private void ignoreSignal(String signalType, String refToMessageId, String cpaId,
+                              String clientOin, String reason) {
+        log.warn("[SIGNAL-REJECTED] {} genegeerd: refToMessageId={} cpaId={} clientOin={} reden={}",
+            signalType, refToMessageId, cpaId, clientOin, reason);
+        publishAudit(AuditEvent.builder()
+            .eventType("SIGNAL_REJECTED")
+            .messageId(refToMessageId)
+            .cpaId(cpaId)
+            .partyId(clientOin)
+            .result("FAILURE")
+            .errorDetail(signalType + ": " + reason)
+            .build());
+    }
+
     // ── Scheduled taken ───────────────────────────────────────────────────
 
     /**
-     * Verwerkt een inkomende ebMS2 {@code Acknowledgment} (ACK).
+     * Verwerkt een inkomende ebMS2 {@code Acknowledgment} (ACK) die via HTTP binnenkomt.
      *
-     * <p>Reliable Messaging status-machine:
-     * Zoekt het originele bericht via {@code RefToMessageId} op en zet de status
-     * van {@code SENT} naar {@code DELIVERED}. Pas op dit moment is het bericht
-     * als definitief afgeleverd beschouwd conform Digikoppeling Koppelvlakstandaard.
-     *
-     * @param refToMessageId het {@code RefToMessageId} uit de inkomende ACK-header
-     * @return SOAP response (leeg 200 OK)
+     * <p>Net als een regulier bericht doorloopt de ACK eerst de afzendervalidatie: mTLS-OIN gelijk
+     * aan {@code eb:From} en een actieve CPA. Een ACK die daar niet doorheen komt, wordt genegeerd.
+     * Daarna geldt {@link #applyAcknowledgment}.
      */
-    @Transactional
-    public SOAPMessage handleAcknowledgment(String refToMessageId) {
-        return handleAcknowledgment(refToMessageId, null, null, false);
-    }
-
-    /**
-     * Verwerkt een inkomende ACK en valideert een aanwezige XML-DSig voordat het outbound
-     * bericht als DELIVERED wordt gemarkeerd.
-     */
-    @Transactional
-    public SOAPMessage handleAcknowledgment(String refToMessageId, String rawSoap,
-                                             String ackMessageId, boolean signaturePresent) {
-        return handleAcknowledgment(refToMessageId, rawSoap, ackMessageId, signaturePresent, null, null);
-    }
-
     @Transactional
     public SOAPMessage handleAcknowledgment(String refToMessageId, String rawSoap,
                                              String ackMessageId, boolean signaturePresent,
-                                             String cpaId, String fromPartyId) {
+                                             String cpaId, String senderPartyId, String clientOin) {
         log.info("[ACK] Acknowledgment ontvangen voor messageId={}", refToMessageId);
 
+        try {
+            validateInboundOin(senderPartyId, clientOin, ackMessageId);
+        } catch (EbmsException e) {
+            ignoreSignal("ACK", refToMessageId, cpaId, clientOin, e.getMessage());
+            return soapHelper.createEmptyResponse();
+        }
+
+        if (cpaId == null || cpaId.isBlank()) {
+            ignoreSignal("ACK", refToMessageId, cpaId, clientOin, "CPAId ontbreekt in de ACK");
+            return soapHelper.createEmptyResponse();
+        }
+        CpaValidationResult cpaResult = cpaValidationService.validateCpaAndOin(cpaId, clientOin);
+        if (!cpaResult.isValid()) {
+            if (cpaResult.isServiceUnavailable()) {
+                throw new EbmsException("TEMPORARY_FAILURE", cpaResult.getErrorMessage());
+            }
+            ignoreSignal("ACK", refToMessageId, cpaId, clientOin, cpaResult.getErrorMessage());
+            return soapHelper.createEmptyResponse();
+        }
+
+        return applyAcknowledgment(refToMessageId, rawSoap, ackMessageId, signaturePresent, cpaId, senderPartyId);
+    }
+
+    /**
+     * Verwerkt een ACK die als synchrone HTTP-respons op ons uitgaande bericht terugkwam. Hier is
+     * geen mTLS-OIN van een inkomende verbinding: de afzender is gezien via de server-TLS-verbinding
+     * die wij zelf opbouwden. De koppeling aan het origineel en de handtekeningeis zijn dezelfde.
+     */
+    @Transactional
+    public void handleSynchronousAcknowledgment(String refToMessageId, String rawSoap,
+                                                String ackMessageId, boolean signaturePresent,
+                                                String cpaId, String senderPartyId) {
+        log.info("[ACK] Synchrone Acknowledgment ontvangen voor messageId={}", refToMessageId);
+        applyAcknowledgment(refToMessageId, rawSoap, ackMessageId, signaturePresent, cpaId, senderPartyId);
+    }
+
+    /**
+     * Zoekt het originele bericht via {@code RefToMessageId} op en zet de status van {@code SENT}
+     * naar {@code DELIVERED}, mits de ACK van de oorspronkelijke ontvanger komt (zelfde CPA) en,
+     * als de CPA ondertekening eist, ondertekend is.
+     */
+    private SOAPMessage applyAcknowledgment(String refToMessageId, String rawSoap,
+                                            String ackMessageId, boolean signaturePresent,
+                                            String cpaId, String senderPartyId) {
         if (refToMessageId == null || refToMessageId.isBlank()) {
             log.warn("[ACK] Geen RefToMessageId ontvangen");
             return soapHelper.createEmptyResponse();
@@ -395,14 +461,20 @@ public class OrchestratorService {
         messageRepository.findByMessageIdAndDirectionAndStatus(
                 refToMessageId, MessageDirection.OUTBOUND, MessageStatus.SENT)
             .ifPresentOrElse(entity -> {
+                if (!isSignalFromOriginalRecipient(entity, cpaId, senderPartyId)) {
+                    ignoreSignal("ACK", refToMessageId, cpaId, null,
+                        "afzender of CPA komt niet overeen met het oorspronkelijke uitgaande bericht");
+                    return;
+                }
+                if (!signaturePresent && signatureRequiredFor(entity)) {
+                    ignoreSignal("ACK", refToMessageId, cpaId, null,
+                        "ongetekende ACK terwijl de CPA ondertekening eist (of dit niet vast te stellen was)");
+                    return;
+                }
                 if (signaturePresent) {
                     String verificationMessageId = ackMessageId != null ? ackMessageId : refToMessageId;
-                    if (cpaId != null && fromPartyId != null) {
-                        String certificatePem = resolveAckCertificate(cpaId, fromPartyId);
-                        cryptoServiceClient.verify(rawSoap, verificationMessageId, certificatePem);
-                    } else {
-                        cryptoServiceClient.verify(rawSoap, verificationMessageId);
-                    }
+                    String certificatePem = resolveAckCertificate(cpaId, senderPartyId);
+                    cryptoServiceClient.verify(rawSoap, verificationMessageId, certificatePem);
                     log.info("[ACK] XML-DSig geverifieerd: refToMessageId={}", refToMessageId);
                 }
                 entity.setStatus(MessageStatus.DELIVERED);
@@ -440,6 +512,24 @@ public class OrchestratorService {
             });
 
         return soapHelper.createEmptyResponse();
+    }
+
+    /**
+     * Bepaalt met dezelfde CPA-beslissing als bij verzenden ({@link CpaSignaturePolicy}) of de ACK
+     * op dit bericht ondertekend moet zijn. Fail-closed: kan de route niet worden opgehaald, dan
+     * telt een ongetekende ACK niet als aflevering.
+     */
+    private boolean signatureRequiredFor(EbmsMessageEntity original) {
+        try {
+            return CpaSignaturePolicy.requiresSignature(cpaChannelCacheService.getOutboundRoute(
+                original.getCpaId(), original.getFromPartyId(), original.getToPartyId(),
+                original.getService(), original.getServiceType(), original.getAction(),
+                original.getFromRole(), original.getToRole()));
+        } catch (Exception e) {
+            log.warn("[ACK] CPA-route voor ondertekeningseis niet op te halen (fail-closed): messageId={} reden={}",
+                original.getMessageId(), e.getMessage());
+            return true;
+        }
     }
 
     private String resolveAckCertificate(String cpaId, String fromPartyId) {
@@ -578,6 +668,10 @@ public class OrchestratorService {
     private void validateInboundOin(EbxmlMessageHeader header, String clientOin, String messageId) {
         String fromPartyId = header.getFrom() != null && !header.getFrom().isEmpty()
             ? header.getFrom().get(0).getValue() : null;
+        validateInboundOin(fromPartyId, clientOin, messageId);
+    }
+
+    private void validateInboundOin(String fromPartyId, String clientOin, String messageId) {
 
         if (clientOin == null || clientOin.isBlank()) {
             if (enforceInboundOinValidation) {

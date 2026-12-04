@@ -93,7 +93,7 @@ public class EbmsMessageProvider implements Provider<SOAPMessage> {
                 String fromPartyId = header.getFrom().isEmpty() ? null : header.getFrom().get(0).getValue();
                 log.info("[ACK] ontvangen: refToMessageId={} van OIN={}", refToMessageId, clientOin);
                 return orchestratorService.handleAcknowledgment(
-                    refToMessageId, rawSoap, ackMessageId, signed, header.getCpaId(), fromPartyId);
+                    refToMessageId, rawSoap, ackMessageId, signed, header.getCpaId(), fromPartyId, clientOin);
             }
 
             // Reguliere ebMS2-berichtverwerking

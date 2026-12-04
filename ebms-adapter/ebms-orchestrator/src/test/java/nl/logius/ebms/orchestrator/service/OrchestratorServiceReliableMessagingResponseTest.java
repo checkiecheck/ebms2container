@@ -71,6 +71,7 @@ class OrchestratorServiceReliableMessagingResponseTest {
     @Mock InboundMessageTrackingService trackingService;
     @Mock OutboundMessageTrackingService outboundTrackingService;
     @Mock AckSendingService ackSendingService;
+    @Mock CpaChannelCacheService cpaChannelCacheService;
     @Mock InboundRoutingService inboundRoutingService;
 
     @InjectMocks OrchestratorService service;
@@ -223,6 +224,9 @@ class OrchestratorServiceReliableMessagingResponseTest {
         h.setService(ServiceType.builder().value(SoapHelper.EBXML_PING_SERVICE).build());
         h.setAction("MessageError");
         h.getMessageInfo().setRefToMessageId("outbound-ref-1");
+        EbmsMessageEntity original = sentOutboundFrom(FROM_OIN);
+        when(messageRepository.findByMessageIdAndDirection("outbound-ref-1", MessageDirection.OUTBOUND))
+            .thenReturn(Optional.of(original));
         when(soapHelper.parseErrorList(request))
             .thenReturn(new SoapHelper.EbxmlError("SecurityFailure", "Invalid DigestMethod."));
 
@@ -236,6 +240,22 @@ class OrchestratorServiceReliableMessagingResponseTest {
         verify(inboundRoutingService, never()).publish(any());
         verify(outboundTrackingService).markFailed("outbound-ref-1",
             "[PARTNER_REJECTED] Async ebXML MessageError: [SecurityFailure] Invalid DigestMethod.");
+    }
+
+    @Test
+    @DisplayName("MessageError van een andere partij dan de oorspronkelijke ontvanger -> uitgaand bericht blijft ongemoeid")
+    void messageError_fromOtherParty_doesNotFailOutbound() {
+        EbxmlMessageHeader h = header(false);
+        h.setService(ServiceType.builder().value(SoapHelper.EBXML_PING_SERVICE).build());
+        h.setAction("MessageError");
+        h.getMessageInfo().setRefToMessageId("outbound-ref-2");
+        EbmsMessageEntity original = sentOutboundFrom(TO_OIN);
+        when(messageRepository.findByMessageIdAndDirection("outbound-ref-2", MessageDirection.OUTBOUND))
+            .thenReturn(Optional.of(original));
+
+        service.processInboundMessage(request, h, "<raw-error/>", FROM_OIN);
+
+        verify(outboundTrackingService, never()).markFailed(any(), any());
     }
 
     @Test
@@ -345,7 +365,7 @@ class OrchestratorServiceReliableMessagingResponseTest {
     @Test
     @DisplayName("Geldige gesigneerde ACK -> outbound SENT wordt DELIVERED")
     void signedAcknowledgment_validSignature_transitionsOutboundToDelivered() {
-        EbmsMessageEntity outbound = mock(EbmsMessageEntity.class);
+        EbmsMessageEntity outbound = sentOutboundFrom(FROM_OIN);
         PartnerCertificateDto certificate = PartnerCertificateDto.builder()
             .cpaId(CPA_ID).partyId(FROM_OIN).certificatePem("CERT-PEM").build();
         when(messageRepository.findByMessageIdAndDirectionAndStatus(
@@ -354,17 +374,24 @@ class OrchestratorServiceReliableMessagingResponseTest {
         when(cpaValidationService.getPartnerCertificates(CPA_ID, FROM_OIN))
             .thenReturn(List.of(certificate));
 
-        service.handleAcknowledgment(MESSAGE_ID, "<signed-ack/>", "ack-msg-1", true, CPA_ID, FROM_OIN);
+        service.handleAcknowledgment(MESSAGE_ID, "<signed-ack/>", "ack-msg-1", true, CPA_ID, FROM_OIN, FROM_OIN);
 
         verify(cryptoServiceClient).verify("<signed-ack/>", "ack-msg-1", "CERT-PEM");
         verify(outbound).setStatus(MessageStatus.DELIVERED);
         verify(messageRepository).save(outbound);
     }
 
+    private EbmsMessageEntity sentOutboundFrom(String recipientOin) {
+        EbmsMessageEntity outbound = mock(EbmsMessageEntity.class);
+        when(outbound.getCpaId()).thenReturn(CPA_ID);
+        when(outbound.getToPartyId()).thenReturn(recipientOin);
+        return outbound;
+    }
+
     @Test
     @DisplayName("Ongeldige gesigneerde ACK -> outbound blijft SENT")
     void signedAcknowledgment_invalidSignature_doesNotTransition() {
-        EbmsMessageEntity outbound = mock(EbmsMessageEntity.class);
+        EbmsMessageEntity outbound = sentOutboundFrom(FROM_OIN);
         PartnerCertificateDto certificate = PartnerCertificateDto.builder()
             .cpaId(CPA_ID).partyId(FROM_OIN).certificatePem("CERT-PEM").build();
         when(messageRepository.findByMessageIdAndDirectionAndStatus(
@@ -376,7 +403,7 @@ class OrchestratorServiceReliableMessagingResponseTest {
             .when(cryptoServiceClient).verify("<invalid-ack/>", "ack-msg-2", "CERT-PEM");
 
         org.assertj.core.api.Assertions.assertThatThrownBy(() ->
-            service.handleAcknowledgment(MESSAGE_ID, "<invalid-ack/>", "ack-msg-2", true, CPA_ID, FROM_OIN))
+            service.handleAcknowledgment(MESSAGE_ID, "<invalid-ack/>", "ack-msg-2", true, CPA_ID, FROM_OIN, FROM_OIN))
             .isInstanceOf(XmlSecurityException.class);
 
         verify(outbound, never()).setStatus(MessageStatus.DELIVERED);
@@ -391,10 +418,50 @@ class OrchestratorServiceReliableMessagingResponseTest {
             .thenReturn(Optional.empty());
 
         org.assertj.core.api.Assertions.assertThatCode(() ->
-            service.handleAcknowledgment("unknown-ref", "<ack/>", "ack-msg-3", true))
+            service.handleAcknowledgment("unknown-ref", "<ack/>", "ack-msg-3", true, CPA_ID, FROM_OIN, FROM_OIN))
             .doesNotThrowAnyException();
 
         verifyNoInteractions(cryptoServiceClient);
         verify(messageRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("ACK van andere partij dan de oorspronkelijke ontvanger -> genegeerd, geen verificatie")
+    void acknowledgment_fromOtherParty_isIgnored() {
+        EbmsMessageEntity outbound = sentOutboundFrom(TO_OIN);
+        when(messageRepository.findByMessageIdAndDirectionAndStatus(
+            MESSAGE_ID, MessageDirection.OUTBOUND, MessageStatus.SENT))
+            .thenReturn(Optional.of(outbound));
+
+        service.handleAcknowledgment(MESSAGE_ID, "<ack/>", "ack-msg-4", true, CPA_ID, FROM_OIN, FROM_OIN);
+
+        verifyNoInteractions(cryptoServiceClient);
+        verify(outbound, never()).setStatus(MessageStatus.DELIVERED);
+    }
+
+    @Test
+    @DisplayName("Ongetekende ACK terwijl de CPA ondertekening eist -> genegeerd")
+    void unsignedAcknowledgment_whenSignatureRequired_isIgnored() {
+        EbmsMessageEntity outbound = sentOutboundFrom(FROM_OIN);
+        when(messageRepository.findByMessageIdAndDirectionAndStatus(
+            MESSAGE_ID, MessageDirection.OUTBOUND, MessageStatus.SENT))
+            .thenReturn(Optional.of(outbound));
+        when(cpaChannelCacheService.getOutboundRoute(any(), any(), any(), any(), any(), any(), any(), any()))
+            .thenReturn(nl.logius.ebms.common.model.cpa.OutboundRouteDto.builder().signatureRequired(true).build());
+
+        service.handleAcknowledgment(MESSAGE_ID, "<ack/>", "ack-msg-5", false, CPA_ID, FROM_OIN, FROM_OIN);
+
+        verify(outbound, never()).setStatus(MessageStatus.DELIVERED);
+    }
+
+    @Test
+    @DisplayName("ACK onder een niet-actieve CPA -> genegeerd")
+    void acknowledgment_underInactiveCpa_isIgnored() {
+        when(cpaValidationService.validateCpaAndOin(anyString(), nullable(String.class)))
+            .thenReturn(CpaValidationResult.failure("CPA niet actief"));
+
+        service.handleAcknowledgment(MESSAGE_ID, "<ack/>", "ack-msg-6", false, CPA_ID, FROM_OIN, FROM_OIN);
+
+        verify(messageRepository, never()).findByMessageIdAndDirectionAndStatus(any(), any(), any());
     }
 }
