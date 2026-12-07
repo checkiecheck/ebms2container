@@ -13,6 +13,7 @@ import nl.logius.ebms.common.model.cpa.OutboundRouteDto;
 import nl.logius.ebms.common.model.ebxml.EbxmlMessageHeader;
 import nl.logius.ebms.common.model.ebxml.EbxmlProfile;
 import nl.logius.ebms.orchestrator.config.RabbitMqConfig;
+import nl.logius.ebms.orchestrator.mime.MultipartRelated;
 import nl.logius.ebms.orchestrator.soap.OutboundSoapClient;
 import nl.logius.ebms.orchestrator.soap.SoapHelper;
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
@@ -22,7 +23,9 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.messaging.handler.annotation.Header;
 import org.springframework.stereotype.Service;
 
+import java.util.List;
 import java.util.Set;
+import java.util.UUID;
 
 /**
  * Asynchrone AMQP-consument voor uitgaande ebMS2-berichten.
@@ -55,7 +58,13 @@ public class OutboundMessageService {
             // O-7: een ebXML ErrorList-afwijzing van de partner (zie OutboundSoapClient) is een
             // functionele weigering, geen transiënte netwerkfout - opnieuw aanbieden verandert
             // niets aan het resultaat.
-            "PARTNER_REJECTED"
+            "PARTNER_REJECTED",
+            // Bijlagen: ontbrekend/te groot/corrupt bestand of een profiel dat (nog) geen bijlagen draagt.
+            "ATTACHMENTS_NOT_SUPPORTED",
+            "PAYLOAD_NOT_FOUND",
+            "PAYLOAD_TOO_LARGE",
+            "PAYLOAD_INTEGRITY",
+            "INVALID_ATTACHMENT"
     );
 
     private final CpaChannelCacheService cpaChannelCacheService;
@@ -66,6 +75,7 @@ public class OutboundMessageService {
     private final SoapHelper soapHelper;
     private final RabbitTemplate rabbitTemplate;
     private final OutboundMessageTrackingService trackingService;
+    private final AttachmentService attachmentService;
 
     @Value("${ebms.outbound.signing-key-alias:signing-key}")
     private String defaultSigningKeyAlias;
@@ -118,8 +128,20 @@ public class OutboundMessageService {
             boolean awaitAsyncSignal = isAsyncReplyMode(channel);
             boolean requireSignature = CpaSignaturePolicy.requiresSignature(route);
 
+            // ── 1c. Bijlagen laden (alleen ongetekend/onversleuteld ondersteund) ──
+            List<AttachmentService.Loaded> attachments =
+                message.getAttachments() == null || message.getAttachments().isEmpty()
+                    ? List.of() : attachmentService.loadForSend(message.getAttachments());
+            if (!attachments.isEmpty() && (requireSignature || profile.requiresEncryption())) {
+                throw new EbmsException("ATTACHMENTS_NOT_SUPPORTED",
+                    "Bijlagen worden nog niet ondersteund bij ondertekende of versleutelde profielen");
+            }
+
             // ── 2. SOAP-envelop opbouwen ──────────────────────────────────
-            SOAPMessage soapMsg = soapHelper.buildOutboundSoap(header, requireAck);
+            SOAPMessage soapMsg = attachments.isEmpty()
+                ? soapHelper.buildOutboundSoap(header, requireAck)
+                : soapHelper.buildOutboundSoap(header, requireAck,
+                    attachments.stream().map(a -> a.metadata().getContentId()).toList());
             String rawSoapXml = soapHelper.soapToString(soapMsg);
 
             // ── 3. Signing (indien vereist door profiel) ───────────────────
@@ -140,10 +162,23 @@ public class OutboundMessageService {
 
             // ── 5. Verrijk het gepersisteerde bericht met SOAP-envelop + kanaal ─
             trackingService.createOrUpdateProcessing(messageId, message, header, rawSoapXml, channel);
+            if (!attachments.isEmpty()) {
+                attachmentService.replaceAll(messageId,
+                    attachments.stream().map(AttachmentService.Loaded::metadata).toList());
+            }
 
             // ── 6. Versturen via CXF SOAP-client ──────────────────────────
-            SOAPMessage response = outboundSoapClient.send(
-                channel.getEndpointUrl(), rawSoapXml, cpaId, fromPartyId, toPartyId);
+            SOAPMessage response;
+            if (attachments.isEmpty()) {
+                response = outboundSoapClient.send(
+                    channel.getEndpointUrl(), rawSoapXml, cpaId, fromPartyId, toPartyId);
+            } else {
+                MultipartRelated.Package multipart = MultipartRelated.write(rawSoapXml,
+                    UUID.randomUUID() + "@ebms-orchestrator",
+                    attachments.stream().map(AttachmentService.Loaded::part).toList());
+                response = outboundSoapClient.send(channel.getEndpointUrl(), multipart.body(),
+                    multipart.contentType(), cpaId, fromPartyId, toPartyId);
+            }
 
             // ── 7. Status-machine bijwerken ────────────────────────────────
             trackingService.markSentOrDelivered(messageId, requireAck || awaitAsyncSignal);

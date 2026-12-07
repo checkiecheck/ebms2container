@@ -31,6 +31,7 @@ public class SoapHelper {
         "urn:oasis:names:tc:ebxml-msg:service";
 
     private static final String XML_DSIG_NS = "http://www.w3.org/2000/09/xmldsig#";
+    private static final String XLINK_NS = "http://www.w3.org/1999/xlink";
     private static final String XML_ENC_NS  = "http://www.w3.org/2001/04/xmlenc#";
 
     // ── MessageHeader parser ───────────────────────────────────────────────
@@ -133,6 +134,15 @@ public class SoapHelper {
      * @return volledig gevuld {@link SOAPMessage}
      */
     public SOAPMessage buildOutboundSoap(EbxmlMessageHeader header, boolean requireAck) {
+        return buildOutboundSoap(header, requireAck, List.of());
+    }
+
+    /**
+     * Als {@link #buildOutboundSoap(EbxmlMessageHeader, boolean)}, met een {@code eb:Manifest} in de
+     * SOAP Body die per bijlage een {@code cid:}-verwijzing bevat.
+     */
+    public SOAPMessage buildOutboundSoap(EbxmlMessageHeader header, boolean requireAck,
+                                         List<String> attachmentContentIds) {
         try {
             MessageFactory mf = MessageFactory.newInstance();
             SOAPMessage msg   = mf.createMessage();
@@ -208,6 +218,18 @@ public class SoapHelper {
                     "urn:oasis:names:tc:ebxml-msg:actor:nextMSH");
             }
 
+            if (attachmentContentIds != null && !attachmentContentIds.isEmpty()) {
+                SOAPElement manifest = msg.getSOAPBody().addChildElement("Manifest", "eb", EBXML_MSG_NS);
+                manifest.addAttribute(env.createName("version", "eb", EBXML_MSG_NS), "2.0");
+                for (String contentId : attachmentContentIds) {
+                    SOAPElement reference = manifest.addChildElement("Reference", "eb", EBXML_MSG_NS);
+                    reference.addNamespaceDeclaration("xlink", XLINK_NS);
+                    reference.addAttribute(env.createName("type", "xlink", XLINK_NS), "simple");
+                    reference.addAttribute(env.createName("href", "xlink", XLINK_NS),
+                        "cid:" + encodeContentId(contentId));
+                }
+            }
+
             msg.saveChanges();
             return msg;
 
@@ -215,6 +237,44 @@ public class SoapHelper {
             log.error("Fout bij opbouwen uitgaand SOAP-bericht", e);
             return createEmptyResponse();
         }
+    }
+
+    /**
+     * Leest de {@code cid:}-verwijzingen uit {@code eb:Manifest} in de SOAP Body. Digikoppeling staat
+     * alleen Content-ID-referenties toe (RFC 2392); externe verwijzingen worden geweigerd.
+     *
+     * @throws nl.logius.ebms.common.exception.EbmsException {@code MimeProblem} bij een niet-cid-verwijzing
+     */
+    public List<String> parseManifestContentIds(SOAPMessage message) {
+        List<String> contentIds = new ArrayList<>();
+        try {
+            if (message == null || message.getSOAPBody() == null) {
+                return contentIds;
+            }
+            NodeList references = message.getSOAPBody().getElementsByTagNameNS(EBXML_MSG_NS, "Reference");
+            for (int i = 0; i < references.getLength(); i++) {
+                Element reference = (Element) references.item(i);
+                String href = reference.getAttributeNS(XLINK_NS, "href");
+                if (href == null || !href.regionMatches(true, 0, "cid:", 0, 4)) {
+                    throw new nl.logius.ebms.common.exception.EbmsException("MimeProblem",
+                        "Manifest/Reference verwijst niet naar een cid: " + href);
+                }
+                contentIds.add(decodeContentId(href.substring(4)));
+            }
+        } catch (SOAPException e) {
+            throw new nl.logius.ebms.common.exception.EbmsException("MimeProblem",
+                "Manifest kon niet worden gelezen: " + e.getMessage());
+        }
+        return contentIds;
+    }
+
+    private static String encodeContentId(String contentId) {
+        return java.net.URLEncoder.encode(contentId, java.nio.charset.StandardCharsets.UTF_8)
+            .replace("+", "%20").replace("%40", "@");
+    }
+
+    private static String decodeContentId(String value) {
+        return java.net.URLDecoder.decode(value.replace("+", "%2B"), java.nio.charset.StandardCharsets.UTF_8);
     }
 
     // ── Response factory-methoden ─────────────────────────────────────────

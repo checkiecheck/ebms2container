@@ -5,6 +5,8 @@ import lombok.*;
 import nl.logius.ebms.common.model.ebxml.EbxmlMessageHeader;
 
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * AMQP-bericht voor binnenkomende ebMS2-berichten.
@@ -36,6 +38,10 @@ public class EbmsInboundMessage {
 
     /** MIME-type van de payload (bijv. {@code application/xml}). */
     private String payloadContentType;
+
+    /** Ontvangen bijlagen; bytes staan in de payload-store (zie {@code ref}). */
+    @Builder.Default
+    private List<PayloadAttachment> attachments = new ArrayList<>();
 
     /** Ruw SOAP-bericht (alleen voor debugging; weglaten in productie). */
     private String rawSoapXml;

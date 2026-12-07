@@ -942,3 +942,10 @@ INBOUND bericht dat vastzat op PROCESSING liep elke ~10 minuten in een eindeloze
 - [OASIS ebXML Messaging Services v2.0](https://www.oasis-open.org/standards#ebxmlmsg)
 - [Apache CXF 4.x](https://cxf.apache.org/)
 - [Apache Santuario](https://santuario.apache.org/)
+
+## Multipart (ebMS2 bijlagen) – ongetekend (december 2026)
+- [x] Uitgaand: `EbmsOutboundMessage.attachments[{contentType, ref, contentId?, sha256?, size?}]`; bytes uit de payload-store (`ebms.payload.store-path`, max `ebms.payload.max-bytes`), verzonden als `multipart/related` met `eb:Manifest` (Body, alleen `cid:`), root `text/xml; charset=UTF-8`, binair zonder Content-Transfer-Encoding, `SOAPAction "ebXML"` (spec: Logius Digikoppeling ebMS2, 5.1.10/5.1.11/5.11).
+- [x] Inkomend: `RawPayloadCaptureInterceptor` parseert multipart (root-XML apart), manifest en MIME-delen moeten 1-op-1 overeenkomen (`MimeProblem`), bijlagen naar de payload-store, metadata in `EbmsInboundMessage.attachments` en tabel `ebms_attachment` (V8).
+- [x] Retry neemt de geregistreerde bijlagen mee. Padtraversal in `ref` wordt geweigerd.
+- [ ] Bijlagen bij ondertekende/versleutelde profielen worden expliciet geweigerd (`ATTACHMENTS_NOT_SUPPORTED` / `NotSupported`): handtekening over `cid:`-referenties, resolver in crypto-service en ACK met `ds:Reference` nog te bouwen.
+- Te verifiëren in de OASIS ebMS 2.0-spec: foutcode voor een onoplosbare cid (nu `MimeProblem`), `start`/`type`-parameters.

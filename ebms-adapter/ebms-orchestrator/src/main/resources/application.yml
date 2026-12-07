@@ -81,6 +81,11 @@ cxf:
 ebms:
   cpa-service-url: ${CPA_SERVICE_URL:http://localhost:8081}
   crypto-service-url: ${CRYPTO_SERVICE_URL:http://localhost:8082}
+  payload:
+    # Opslag voor bijlagen (ebMS2 payload containers); in Kubernetes een gedeeld volume
+    store-path: ${EBMS_PAYLOAD_STORE_PATH:${java.io.tmpdir}/ebms-payloads}
+    # Maximale totale grootte van de bijlagen per bericht
+    max-bytes: ${EBMS_PAYLOAD_MAX_BYTES:26214400}
   mtls:
     # Fallback key-alias voor outbound mTLS, alleen gebruikt als de CPA geen (in de keystore
     # aanwezig) eigen certificaat specificeert; daarna volgt ebms.outbound.signing-key-alias.

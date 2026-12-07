@@ -1,6 +1,8 @@
 package nl.logius.ebms.orchestrator.soap;
 
 import lombok.extern.slf4j.Slf4j;
+import nl.logius.ebms.common.exception.EbmsException;
+import nl.logius.ebms.orchestrator.mime.MultipartRelated;
 import org.apache.cxf.helpers.IOUtils;
 import org.apache.cxf.interceptor.Fault;
 import org.apache.cxf.io.CachedOutputStream;
@@ -33,8 +35,15 @@ public class RawPayloadCaptureInterceptor extends AbstractPhaseInterceptor<Messa
     /** Exchange-property key waaronder de rauwe XML-payload wordt opgeslagen. */
     public static final String RAW_XML_PAYLOAD = "ebms.raw.xml.payload";
 
+    /** Exchange-property: {@code List<MimePart>} met de bijlagen van een multipart-bericht. */
+    public static final String RAW_ATTACHMENTS = "ebms.raw.attachments";
+
+    /** Exchange-property: foutmelding als de multipart-structuur ongeldig is. */
+    public static final String RAW_MIME_ERROR = "ebms.raw.mime.error";
+
     public RawPayloadCaptureInterceptor() {
         super(Phase.RECEIVE);
+        addBefore("org.apache.cxf.interceptor.AttachmentInInterceptor");
     }
 
     @Override
@@ -56,12 +65,24 @@ public class RawPayloadCaptureInterceptor extends AbstractPhaseInterceptor<Messa
         }
 
         try {
-            // Content-Type charset respecteren i.p.v. altijd UTF-8 aan te nemen
-            String encoding = (String) message.get(org.apache.cxf.message.Message.ENCODING);
-            String charsetName = (encoding != null && !encoding.isBlank())
-                ? encoding : StandardCharsets.UTF_8.name();
-            String rawXml = IOUtils.toString(cos.getInputStream(), charsetName);
-            message.getExchange().put(RAW_XML_PAYLOAD, rawXml);
+            String contentType = (String) message.get(Message.CONTENT_TYPE);
+            if (MultipartRelated.isMultipartRelated(contentType)) {
+                // Alleen het root-deel (SOAP-envelop) telt als "rauwe XML"; bijlagen gaan apart mee.
+                try {
+                    MultipartRelated.Parsed parsed = MultipartRelated.parse(cos.getBytes(), contentType);
+                    message.getExchange().put(RAW_XML_PAYLOAD, parsed.root().text());
+                    message.getExchange().put(RAW_ATTACHMENTS, parsed.attachments());
+                } catch (EbmsException e) {
+                    message.getExchange().put(RAW_MIME_ERROR, e.getMessage());
+                }
+            } else {
+                // Content-Type charset respecteren i.p.v. altijd UTF-8 aan te nemen
+                String encoding = (String) message.get(org.apache.cxf.message.Message.ENCODING);
+                String charsetName = (encoding != null && !encoding.isBlank())
+                    ? encoding : StandardCharsets.UTF_8.name();
+                String rawXml = IOUtils.toString(cos.getInputStream(), charsetName);
+                message.getExchange().put(RAW_XML_PAYLOAD, rawXml);
+            }
         } catch (Exception e) {
             log.warn("[RAW-CAPTURE] Kon rauwe payload niet als string vastleggen "
                 + "(fallback naar soapToString()): {}", e.getMessage());

@@ -31,12 +31,15 @@ FIXTURE = os.path.join(os.path.dirname(__file__), "..", "cpa-service", "src", "t
 RUN = uuid.uuid4().hex[:8]
 
 # ── mock-partner ──────────────────────────────────────────────────────────────
-received = []  # (body, headers)
+received = []  # body als tekst
+raw_requests = []  # (content_type, bytes) - voor multipart-controles
 
 
 class Partner(BaseHTTPRequestHandler):
     def do_POST(self):
-        body = self.rfile.read(int(self.headers.get("Content-Length", 0))).decode("utf-8", "replace")
+        raw = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        raw_requests.append((self.headers.get("Content-Type", ""), raw))
+        body = raw.decode("utf-8", "replace")
         received.append(body)
         ping = re.search(r"<eb:Action>Ping</eb:Action>.*?<eb:MessageId>([^<]+)</eb:MessageId>", body, re.S)
         if ping:  # echte partner met syncReplyMode=none antwoordt later met een losse Pong
@@ -164,7 +167,7 @@ def post(xml, oin=PARTNER):
     return http("POST", f"{ORCH}/services/ebms", xml, h)
 
 
-def publish_outbound(mid, action):
+def publish_outbound(mid, action, attachments=None):
     payload = {"messageId": mid, "payloadRef": f"s3://e2e/{mid}.xml", "payloadContentType": "application/xml",
                "header": {"cpaId": CPA_ID, "conversationId": f"conv-{mid}",
                           "from": [{"value": OWN, "type": "urn:osb:oin"}],
@@ -172,6 +175,8 @@ def publish_outbound(mid, action):
                           "service": {"value": SERVICE, "type": "string"}, "action": action,
                           "messageInfo": {"messageId": mid,
                                           "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}}}
+    if attachments:
+        payload["attachments"] = attachments
     s, r = rmq("POST", f"exchanges/{VHOST}/ebms.exchange/publish",
                {"properties": {"content_type": "application/json", "delivery_mode": 2},
                 "routing_key": "outbound", "payload": json.dumps(payload), "payload_encoding": "string"})
@@ -180,6 +185,51 @@ def publish_outbound(mid, action):
 
 def partner_got(substr):
     return any(substr in b for b in received)
+
+
+# ── multipart ────────────────────────────────────────────────────────────────
+PAYLOAD_STORE = os.environ.get("PAYLOAD_STORE")  # zelfde map als EBMS_PAYLOAD_STORE_PATH van de orchestrator
+XLINK = "http://www.w3.org/1999/xlink"
+
+
+def multipart(envelope_xml, parts):
+    """parts: [(content_id, content_type, bytes)] -> (content_type, body); binair, zonder Content-Transfer-Encoding."""
+    b = f"----=_e2e_{uuid.uuid4().hex}"
+    out = bytearray()
+    out += (f"--{b}\r\nContent-Type: text/xml; charset=UTF-8\r\nContent-ID: <root@e2e>\r\n\r\n").encode()
+    out += envelope_xml.encode("utf-8") + b"\r\n"
+    for cid, ctype, data in parts:
+        out += f"--{b}\r\nContent-Type: {ctype}\r\nContent-ID: <{cid}>\r\n\r\n".encode() + data + b"\r\n"
+    out += f"--{b}--\r\n".encode()
+    return f'multipart/related; type="text/xml"; boundary="{b}"; start="<root@e2e>"', bytes(out)
+
+
+def manifest(cids):
+    refs = "".join(f'<eb:Reference xmlns:xlink="{XLINK}" xlink:type="simple" xlink:href="cid:{c}"/>' for c in cids)
+    return f'<eb:Manifest eb:version="2.0">{refs}</eb:Manifest>'
+
+
+def post_raw(content_type, body, oin=PARTNER):
+    h = {"Content-Type": content_type, "SOAPAction": '"ebXML"'}
+    if oin:
+        h["X-Forwarded-Client-OIN"] = oin
+    return http("POST", f"{ORCH}/services/ebms", body, h)
+
+
+def multipart_business(mid, cids, parts):
+    env = envelope(message_header(mid, PARTNER, OWN, "TestUnsignedNoAck"), manifest(cids))
+    return multipart(env, parts)
+
+
+def split_parts(content_type, body):
+    """Eenvoudige parser voor de controle op de mock-partner: geeft [(content_id, bytes)] voor de bijlagen."""
+    boundary = re.search(r'boundary="?([^";]+)"?', content_type).group(1).encode()
+    result = []
+    for chunk in body.split(b"--" + boundary)[1:-1]:
+        head, _, data = chunk.lstrip(b"\r\n").partition(b"\r\n\r\n")
+        cid = re.search(rb"Content-ID:\s*<([^>]+)>", head, re.I)
+        result.append((cid.group(1).decode() if cid else None, data[:-2] if data.endswith(b"\r\n") else data))
+    return result[1:]  # eerste deel is de SOAP-envelop
 
 
 # ── testraamwerk ──────────────────────────────────────────────────────────────
@@ -273,6 +323,49 @@ def main():
             return None, "geen eigen identiteit (KEYSTORE_PATH met OIN in subject serialNumber)"
         return bool(r.get("success")) and "asynchroon" in r.get("message", ""), f"http={s} {r}"
     check("Admin-ping met partner die async antwoordt -> geen fout, Pong zichtbaar", admin_ping)
+
+    print("\nMultipart (bijlagen)")
+    import hashlib
+    pdf = os.urandom(2 * 1024 * 1024)
+    cid = f"pdf-{RUN}@e2e"
+    mid_mp = f"in-mp-{RUN}"
+
+    def inbound_multipart():
+        ct, body = multipart_business(mid_mp, [cid], [(cid, "application/pdf", pdf)])
+        s, b = post_raw(ct, body)
+        ok = s in (200, 202, 204) and bool(wait_for(lambda: status(mid_mp, "INBOUND") == "DELIVERED"))
+        if ok and PAYLOAD_STORE:
+            digest = hashlib.sha256(pdf).hexdigest()[:12]
+            path = os.path.join(PAYLOAD_STORE, f"inbound_{mid_mp}", f"0-{digest}")
+            ok = os.path.isfile(path) and open(path, "rb").read() == pdf
+        return ok, f"http={s} status={status(mid_mp, 'INBOUND')} body={b[:160]}"
+    check("multipart-bericht met PDF: bijlage opgeslagen (identieke bytes) en gerouteerd", inbound_multipart)
+
+    def manifest_without_part():
+        mid = f"in-mp-bad-{RUN}"
+        ct, body = multipart_business(mid, ["ontbreekt@e2e"], [])
+        s, b = post_raw(ct, body)
+        return "MimeProblem" in b and status(mid, "INBOUND") != "DELIVERED", f"http={s} {b[:160]}"
+    check("manifest zonder bijbehorend MIME-deel wordt geweigerd (MimeProblem)", manifest_without_part)
+
+    def outbound_multipart():
+        if not PAYLOAD_STORE:
+            return None, "zet PAYLOAD_STORE (= EBMS_PAYLOAD_STORE_PATH van de orchestrator)"
+        os.makedirs(os.path.join(PAYLOAD_STORE, "e2e"), exist_ok=True)
+        ref = f"e2e/{RUN}.pdf"
+        with open(os.path.join(PAYLOAD_STORE, ref), "wb") as f:
+            f.write(pdf)
+        mid = f"out-mp-{RUN}"
+        publish_outbound(mid, "TestUnsignedNoAck", [{"contentType": "application/pdf", "ref": ref}])
+        got = wait_for(lambda: next(((ct, raw) for ct, raw in raw_requests
+                                     if ct.startswith("multipart/related") and mid.encode() in raw), None))
+        if not got:
+            return False, f"partner kreeg geen multipart; status={status(mid, 'OUTBOUND')}"
+        parts = split_parts(*got)
+        same = len(parts) == 1 and parts[0][1] == pdf
+        return same and wait_for(lambda: status(mid, "OUTBOUND") in ("SENT", "DELIVERED")), \
+            f"bijlagen={len(parts)} identiek={same} status={status(mid, 'OUTBOUND')}"
+    check("uitgaand bericht met PDF komt als multipart met identieke bytes bij de partner", outbound_multipart)
 
     print("\nOutbound + ACK-controles")
     n = len(received)

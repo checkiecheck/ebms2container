@@ -9,6 +9,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import nl.logius.ebms.common.exception.EbmsException;
 import nl.logius.ebms.common.model.ebxml.EbxmlMessageHeader;
+import nl.logius.ebms.orchestrator.mime.MimePart;
 import nl.logius.ebms.orchestrator.service.CpaValidationService;
 import nl.logius.ebms.orchestrator.service.OrchestratorService;
 import nl.logius.ebms.orchestrator.service.PingSendingService;
@@ -97,8 +98,15 @@ public class EbmsMessageProvider implements Provider<SOAPMessage> {
             }
 
             // Reguliere ebMS2-berichtverwerking
+            String mimeError = extractMimeError();
+            if (mimeError != null) {
+                throw new EbmsException("MimeProblem", mimeError);
+            }
             String rawSoap = extractRawXmlPayload(request);
-            return orchestratorService.processInboundMessage(request, header, rawSoap, clientOin);
+            List<MimePart> attachments = extractAttachments();
+            return attachments.isEmpty()
+                ? orchestratorService.processInboundMessage(request, header, rawSoap, clientOin)
+                : orchestratorService.processInboundMessage(request, header, rawSoap, clientOin, attachments);
 
         } catch (EbmsException e) {
             log.error("[SECURITY] Bericht afgewezen: errorCode={} msg={} clientOin={}",
@@ -154,6 +162,8 @@ public class EbmsMessageProvider implements Provider<SOAPMessage> {
         }
         return switch (exception.getErrorCode()) {
             case "InvalidHeader" -> "Invalid ebXML message header";
+            case "MimeProblem" -> "MIME structure or payload references are invalid";
+            case "NotSupported" -> "Requested feature is not supported";
             case "ValueNotRecognized" -> "Recipient, service or action is not recognized";
             case "CPA_VALIDATION_FAILED", "CPA_SERVICE_UNAVAILABLE" ->
                 "CPA validation could not be completed";
@@ -190,6 +200,33 @@ public class EbmsMessageProvider implements Provider<SOAPMessage> {
     }
 
     // ── OIN-extractie ─────────────────────────────────────────────────────
+
+    @SuppressWarnings("unchecked")
+    private List<MimePart> extractAttachments() {
+        try {
+            if (wsContext != null
+                    && wsContext.getMessageContext().get(RawPayloadCaptureInterceptor.RAW_ATTACHMENTS)
+                        instanceof List<?> list) {
+                return (List<MimePart>) list;
+            }
+        } catch (Exception e) {
+            log.debug("Bijlagen niet beschikbaar in message context: {}", e.getMessage());
+        }
+        return List.of();
+    }
+
+    private String extractMimeError() {
+        try {
+            if (wsContext != null
+                    && wsContext.getMessageContext().get(RawPayloadCaptureInterceptor.RAW_MIME_ERROR)
+                        instanceof String error) {
+                return error;
+            }
+        } catch (Exception e) {
+            log.debug("MIME-foutstatus niet beschikbaar in message context: {}", e.getMessage());
+        }
+        return null;
+    }
 
     @SuppressWarnings("unchecked")
     private String extractClientOin() {

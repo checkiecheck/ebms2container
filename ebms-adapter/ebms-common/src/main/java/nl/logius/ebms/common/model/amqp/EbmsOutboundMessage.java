@@ -5,6 +5,8 @@ import lombok.*;
 import nl.logius.ebms.common.model.ebxml.EbxmlMessageHeader;
 
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * AMQP-bericht voor uitgaande ebMS2-berichten.
@@ -25,6 +27,10 @@ public class EbmsOutboundMessage {
     /** Verwijzing naar payload-opslag. */
     private String  payloadRef;
     private String  payloadContentType;
+
+    /** Bijlagen (MIME payload containers); bytes worden uit de payload-store gelezen. */
+    @Builder.Default
+    private List<PayloadAttachment> attachments = new ArrayList<>();
 
     /** True als de orchestrator het bericht moet laten ondertekenen (osb-*-s/e profielen). */
     @Builder.Default

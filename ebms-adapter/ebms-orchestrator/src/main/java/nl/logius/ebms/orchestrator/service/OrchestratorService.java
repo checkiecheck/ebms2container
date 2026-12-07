@@ -9,6 +9,7 @@ import nl.logius.ebms.common.model.amqp.AuditEvent;
 import nl.logius.ebms.common.model.amqp.EbmsInboundMessage;
 import nl.logius.ebms.common.model.amqp.EbmsAckEvent;
 import nl.logius.ebms.common.model.amqp.EbmsOutboundMessage;
+import nl.logius.ebms.common.model.amqp.PayloadAttachment;
 import nl.logius.ebms.common.model.cpa.DeliveryChannelDto;
 import nl.logius.ebms.common.model.cpa.PartnerCertificateDto;
 import nl.logius.ebms.common.model.ebxml.AckRequested;
@@ -22,6 +23,7 @@ import nl.logius.ebms.orchestrator.config.RetryProperties;
 import nl.logius.ebms.orchestrator.entity.EbmsMessageEntity;
 import nl.logius.ebms.orchestrator.entity.MessageDirection;
 import nl.logius.ebms.orchestrator.entity.MessageStatus;
+import nl.logius.ebms.orchestrator.mime.MimePart;
 import nl.logius.ebms.orchestrator.repository.EbmsMessageRepository;
 import nl.logius.ebms.orchestrator.soap.SoapHelper;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
@@ -31,7 +33,10 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 /**
  * Kernservice van de ebms-orchestrator.
@@ -61,6 +66,7 @@ public class OrchestratorService {
     private final OutboundMessageTrackingService outboundTrackingService;
     private final AckSendingService     ackSendingService;
     private final InboundRoutingService inboundRoutingService;
+    private final AttachmentService     attachmentService;
 
     @Value("${ebms.inbound.decryption-key-alias:encryption-key}")
     private String decryptionKeyAlias;
@@ -86,6 +92,18 @@ public class OrchestratorService {
                                               EbxmlMessageHeader header,
                                               String rawSoap,
                                               String clientOin) {
+        return processInboundMessage(request, header, rawSoap, clientOin, List.of());
+    }
+
+    /**
+     * Als {@link #processInboundMessage(SOAPMessage, EbxmlMessageHeader, String, String)}, voor een
+     * multipart-bericht: {@code attachments} zijn de MIME-delen naast de SOAP-envelop.
+     */
+    public SOAPMessage processInboundMessage(SOAPMessage request,
+                                              EbxmlMessageHeader header,
+                                              String rawSoap,
+                                              String clientOin,
+                                              List<MimePart> attachments) {
         String messageId     = header.getMessageInfo().getMessageId();
         String conversationId = header.getConversationId();
         String cpaId         = header.getCpaId();
@@ -111,6 +129,11 @@ public class OrchestratorService {
 
             // 1b. Ontvanger is eigen organisatie en service/action zijn een CanReceive-route in de CPA
             inboundRoutingService.validate(header, soapHelper.hasSignature(request));
+
+            // 1c. Manifest en MIME-delen moeten exact overeenkomen (alleen voor business-berichten)
+            if (!InboundRoutingService.isEbmsSystemMessage(header)) {
+                validateAttachments(request, attachments);
+            }
 
             // 2. Inbound decryptie (Digikoppeling osb-*-e profielen: decrypt dan verify)
             String processedSoap = rawSoap;
@@ -163,11 +186,14 @@ public class OrchestratorService {
             boolean systemMessage = InboundRoutingService.isEbmsSystemMessage(header);
             String targetQueue = null;
             if (!systemMessage) {
+                List<PayloadAttachment> storedAttachments = attachments.isEmpty()
+                    ? List.of() : attachmentService.storeInbound(messageId, attachments);
                 EbmsInboundMessage amqpMsg = EbmsInboundMessage.builder()
                     .messageId(messageId)
                     .conversationId(conversationId)
                     .header(header)
                     .rawSoapXml(processedSoap)
+                    .attachments(new ArrayList<>(storedAttachments))
                     .receivedAt(Instant.now())
                     .build();
                 targetQueue = inboundRoutingService.publish(amqpMsg);
@@ -243,6 +269,43 @@ public class OrchestratorService {
                 .errorDetail(e.getMessage())
                 .build());
             throw e;
+        }
+    }
+
+    // ── Reliable Messaging: sync/async respons ────────────────────────────
+
+    /**
+     * Controleert dat de {@code cid:}-verwijzingen in het manifest en de MIME-delen één-op-één
+     * overeenkomen. Bijlagen bij ondertekende of versleutelde berichten worden geweigerd zolang de
+     * handtekening/versleuteling de bijlage niet kan dekken.
+     */
+    private void validateAttachments(SOAPMessage request, List<MimePart> attachments) {
+        List<String> referenced = soapHelper.parseManifestContentIds(request);
+        if (referenced.isEmpty() && attachments.isEmpty()) {
+            return;
+        }
+        Set<String> parts = new HashSet<>();
+        for (MimePart part : attachments) {
+            if (!parts.add(part.contentId())) {
+                throw new EbmsException("MimeProblem", "Dubbele Content-ID: " + part.contentId());
+            }
+        }
+        Set<String> references = new HashSet<>(referenced);
+        for (String contentId : references) {
+            if (!parts.contains(contentId)) {
+                throw new EbmsException("MimeProblem",
+                    "Manifest verwijst naar een niet-bestaand MIME-deel: cid:" + contentId);
+            }
+        }
+        for (String contentId : parts) {
+            if (!references.contains(contentId)) {
+                throw new EbmsException("MimeProblem",
+                    "MIME-deel zonder verwijzing in het manifest: " + contentId);
+            }
+        }
+        if (soapHelper.hasSignature(request) || soapHelper.hasEncryptedBody(request)) {
+            throw new EbmsException("NotSupported",
+                "Bijlagen bij ondertekende of versleutelde berichten worden nog niet ondersteund");
         }
     }
 
@@ -596,6 +659,7 @@ public class OrchestratorService {
                     .header(buildRetryHeader(msg))
                     .payloadRef(msg.getPayloadRef())
                     .payloadContentType(msg.getPayloadContentType())
+                    .attachments(new ArrayList<>(attachmentService.find(msg.getMessageId())))
                     .scheduledAt(Instant.now())
                     .build();
                 rabbitTemplate.convertAndSend(

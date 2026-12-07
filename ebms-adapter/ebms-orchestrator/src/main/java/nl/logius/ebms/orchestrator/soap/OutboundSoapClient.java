@@ -70,16 +70,30 @@ public class OutboundSoapClient {
      */
     public SOAPMessage send(String endpointUrl, String rawSoapXml, String cpaId,
                             String fromPartyId, String toPartyId) {
-        log.info("[OUTBOUND] Verzenden naar endpoint={} cpaId={} fromPartyId={} toPartyId={}",
-            endpointUrl, cpaId, fromPartyId, toPartyId);
         try {
-            // ── 1. SOAPMessage reconstrueren uit string ────────────────────
+            // Sanity-check: de envelop moet als SOAP te parsen zijn voordat er iets de deur uit gaat
             MessageFactory.newInstance().createMessage(
                 new MimeHeaders(),
                 new ByteArrayInputStream(rawSoapXml.getBytes(StandardCharsets.UTF_8)));
+        } catch (Exception e) {
+            throw new EbmsException("CONNECTION_ERROR",
+                "SOAP-verzending mislukt naar " + endpointUrl + ": " + describeFailure(e));
+        }
+        return send(endpointUrl, rawSoapXml.getBytes(StandardCharsets.UTF_8),
+            "text/xml; charset=UTF-8", cpaId, fromPartyId, toPartyId);
+    }
 
-            // ── 2. Bericht verzenden ──────────────────────────────────────
-            SOAPMessage response = invoke(endpointUrl, rawSoapXml, cpaId, fromPartyId, toPartyId);
+    /**
+     * Als {@link #send(String, String, String, String, String)}, met een kant-en-klare HTTP-body en
+     * Content-Type (bijvoorbeeld {@code multipart/related} voor berichten met bijlagen).
+     */
+    public SOAPMessage send(String endpointUrl, byte[] body, String contentType, String cpaId,
+                            String fromPartyId, String toPartyId) {
+        log.info("[OUTBOUND] Verzenden naar endpoint={} cpaId={} fromPartyId={} toPartyId={}",
+            endpointUrl, cpaId, fromPartyId, toPartyId);
+        try {
+            // ── Bericht verzenden ─────────────────────────────────────────
+            SOAPMessage response = invoke(endpointUrl, body, contentType, cpaId, fromPartyId, toPartyId);
 
             // ── 6. SOAP Fault check ───────────────────────────────────────
             if (response != null && response.getSOAPBody() != null
@@ -131,7 +145,7 @@ public class OutboundSoapClient {
         return readTimeoutMs > 0 ? readTimeoutMs : DEFAULT_READ_TIMEOUT_MS;
     }
 
-    private SOAPMessage invoke(String endpointUrl, String rawSoapXml, String cpaId,
+    private SOAPMessage invoke(String endpointUrl, byte[] body, String contentType, String cpaId,
                                String fromPartyId, String toPartyId) {
         try {
             HttpClient.Builder clientBuilder = HttpClient.newBuilder()
@@ -142,9 +156,9 @@ public class OutboundSoapClient {
 
             HttpRequest request = HttpRequest.newBuilder(URI.create(endpointUrl))
                 .timeout(Duration.ofMillis(resolveReadTimeoutMs()))
-                .header("Content-Type", "text/xml; charset=UTF-8")
+                .header("Content-Type", contentType)
                 .header("SOAPAction", '"' + EBMS_SOAP_ACTION + '"')
-                .POST(HttpRequest.BodyPublishers.ofString(rawSoapXml, StandardCharsets.UTF_8))
+                .POST(HttpRequest.BodyPublishers.ofByteArray(body))
                 .build();
 
             HttpResponse<String> response = clientBuilder.build()

@@ -169,6 +169,39 @@ class OutboundSoapClientTest {
     }
 
     @Test
+    void send_multipartBody_goesOutBinaryWithContentTypeAndSoapAction() throws Exception {
+        AtomicReference<String> contentType = new AtomicReference<>();
+        AtomicReference<String> soapAction = new AtomicReference<>();
+        AtomicReference<byte[]> received = new AtomicReference<>();
+        server = HttpServer.create(new InetSocketAddress("localhost", 0), 0);
+        server.createContext("/ebms", exchange -> {
+            contentType.set(exchange.getRequestHeaders().getFirst("Content-Type"));
+            soapAction.set(exchange.getRequestHeaders().getFirst("SOAPAction"));
+            received.set(exchange.getRequestBody().readAllBytes());
+            exchange.sendResponseHeaders(204, -1);
+        });
+        server.start();
+
+        byte[] pdf = new byte[200_000];
+        new java.util.Random(7).nextBytes(pdf);
+        var multipart = nl.logius.ebms.orchestrator.mime.MultipartRelated.write(
+            "<soap:Envelope xmlns:soap=\"http://schemas.xmlsoap.org/soap/envelope/\"><soap:Body/></soap:Envelope>",
+            "root@test", List.of(new nl.logius.ebms.orchestrator.mime.MimePart("pdf@test", "application/pdf", pdf)));
+
+        OutboundSoapClient client = new OutboundSoapClient(mock(OutboundSslContextFactory.class), new SoapHelper());
+        client.send("http://localhost:" + server.getAddress().getPort() + "/ebms",
+            multipart.body(), multipart.contentType(), "cpa-1", "from", "to");
+
+        assertThat(contentType.get()).isEqualTo(multipart.contentType());
+        assertThat(soapAction.get()).isEqualTo("\"ebXML\"");
+        var parsed = nl.logius.ebms.orchestrator.mime.MultipartRelated.parse(received.get(), contentType.get());
+        assertThat(parsed.attachments()).singleElement().satisfies(part -> {
+            assertThat(part.contentId()).isEqualTo("pdf@test");
+            assertThat(part.content()).isEqualTo(pdf);
+        });
+    }
+
+    @Test
     void send_notFoundResponse_preservesHttpStatus() throws Exception {
         server = HttpServer.create(new InetSocketAddress("localhost", 0), 0);
         server.createContext("/ebms", exchange -> {

@@ -44,6 +44,7 @@ class OrchestratorServiceRetryHeaderTest {
 
     @Mock EbmsMessageRepository messageRepository;
     @Mock RabbitTemplate rabbitTemplate;
+    @Mock AttachmentService attachmentService;
     @Mock SoapHelper soapHelper;
     @Mock CpaValidationService cpaValidationService;
     @Mock CryptoServiceClient cryptoServiceClient;
@@ -86,6 +87,29 @@ class OrchestratorServiceRetryHeaderTest {
             .payloadContentType("application/octet-stream")
             .timestamp(Instant.parse("2025-01-01T00:00:00Z"))
             .build();
+    }
+
+    @Test
+    @DisplayName("retryFailedMessages: geregistreerde bijlagen gaan mee met de herpoging (geen stil verlies)")
+    void retry_keepsRegisteredAttachments() {
+        EbmsMessageEntity candidate = outboundCandidate();
+        when(messageRepository.findMessagesForRetry(anyInt(), any(Instant.class)))
+            .thenReturn(List.of(candidate));
+        nl.logius.ebms.common.model.amqp.PayloadAttachment attachment =
+            nl.logius.ebms.common.model.amqp.PayloadAttachment.builder()
+                .contentId("pdf@x").contentType("application/pdf").ref("out/a.pdf").size(3L).sha256("ab").build();
+        when(attachmentService.find("msg-001")).thenReturn(List.of(attachment));
+
+        service.retryFailedMessages();
+
+        ArgumentCaptor<Object> payloadCap = ArgumentCaptor.forClass(Object.class);
+        verify(rabbitTemplate).convertAndSend(
+            eq(RabbitMqConfig.EXCHANGE_EBMS), eq(RabbitMqConfig.ROUTING_OUTBOUND), payloadCap.capture());
+        assertThat(((EbmsOutboundMessage) payloadCap.getValue()).getAttachments())
+            .singleElement().satisfies(a -> {
+                assertThat(a.getRef()).isEqualTo("out/a.pdf");
+                assertThat(a.getContentId()).isEqualTo("pdf@x");
+            });
     }
 
     @Test
