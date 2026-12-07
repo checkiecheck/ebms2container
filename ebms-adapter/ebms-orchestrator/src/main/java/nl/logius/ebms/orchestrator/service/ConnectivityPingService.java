@@ -56,8 +56,8 @@ public class ConnectivityPingService {
             SOAPMessage ping = soapHelper.buildOutboundSoap(pingHeader, false);
             SOAPMessage response = outboundSoapClient.send(
                 channel.getEndpointUrl(), soapHelper.soapToString(ping), cpaId, fromPartyId, toPartyId);
-            if (response == null && expectsAsyncPong(cpaId, fromPartyId)) {
-                return awaitAsyncPong(messageId, startedAt);
+            if (!hasEbmsMessageHeader(response)) {
+                return awaitAsyncPong(messageId, startedAt, ownChannelRepliesSynchronously(cpaId, fromPartyId));
             }
             validatePong(response, messageId);
             return ConnectivityPingResult.success(elapsedMillis(startedAt));
@@ -70,7 +70,7 @@ public class ConnectivityPingService {
     }
 
     /** De async Pong komt als los inbound bericht binnen; correlatie via RefToMessageId in de database. */
-    private ConnectivityPingResult awaitAsyncPong(String pingMessageId, long startedAt) {
+    private ConnectivityPingResult awaitAsyncPong(String pingMessageId, long startedAt, boolean pongRequired) {
         long deadline = System.nanoTime() + asyncPongTimeoutMs * 1_000_000L;
         while (true) {
             var pong = messageRepository.findFirstByRefToMessageIdAndDirection(
@@ -87,25 +87,40 @@ public class ConnectivityPingService {
                 return ConnectivityPingResult.asyncPong(elapsedMillis(startedAt));
             }
             if (System.nanoTime() >= deadline) {
-                return ConnectivityPingResult.accepted(elapsedMillis(startedAt));
+                return noPongYet(pongRequired, startedAt);
             }
             try {
                 Thread.sleep(pollIntervalMs);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
-                return ConnectivityPingResult.accepted(elapsedMillis(startedAt));
+                return noPongYet(pongRequired, startedAt);
             }
         }
     }
 
-    /** De partner antwoordt async als het kanaal van de verzender (wij) syncReplyMode=none heeft. */
-    private boolean expectsAsyncPong(String cpaId, String fromPartyId) {
+    private ConnectivityPingResult noPongYet(boolean pongRequired, long startedAt) {
+        if (pongRequired) {
+            throw new EbmsException("INVALID_PONG", "Partner gaf geen ebMS Pong-response");
+        }
+        return ConnectivityPingResult.accepted(elapsedMillis(startedAt));
+    }
+
+    /** Alleen een expliciet synchrone modus in de CPA maakt een uitblijvende Pong een fout. */
+    private boolean ownChannelRepliesSynchronously(String cpaId, String fromPartyId) {
         try {
             DeliveryChannelDto ownChannel = cpaValidationService.getDeliveryChannel(cpaId, fromPartyId);
-            return ownChannel != null && "none".equalsIgnoreCase(ownChannel.getSyncReplyMode());
+            String mode = ownChannel == null ? null : ownChannel.getSyncReplyMode();
+            return mode != null && !mode.isBlank() && !"none".equalsIgnoreCase(mode);
         } catch (Exception e) {
             return false;
         }
+    }
+
+    /** 204/202, lege body of lege SOAP-envelop: geen ebMS-antwoord in de HTTP-respons. */
+    private boolean hasEbmsMessageHeader(SOAPMessage response) throws Exception {
+        return response != null && response.getSOAPHeader() != null
+            && response.getSOAPHeader().getElementsByTagNameNS(SoapHelper.EBXML_MSG_NS, "MessageHeader")
+                .getLength() > 0;
     }
 
     private void validatePong(SOAPMessage response, String pingMessageId) throws Exception {

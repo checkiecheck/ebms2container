@@ -38,11 +38,21 @@ class Partner(BaseHTTPRequestHandler):
     def do_POST(self):
         body = self.rfile.read(int(self.headers.get("Content-Length", 0))).decode("utf-8", "replace")
         received.append(body)
+        ping = re.search(r"<eb:Action>Ping</eb:Action>.*?<eb:MessageId>([^<]+)</eb:MessageId>", body, re.S)
+        if ping:  # echte partner met syncReplyMode=none antwoordt later met een losse Pong
+            threading.Thread(target=send_async_pong, args=(ping.group(1),), daemon=True).start()
         self.send_response(204)  # lege respons: geen synchrone ACK
         self.end_headers()
 
     def log_message(self, *a):
         pass
+
+
+def send_async_pong(ping_id):
+    time.sleep(0.5)
+    h = message_header(f"pong-{uuid.uuid4().hex[:8]}", PARTNER, OWN, "Pong", service=SYS_SERVICE,
+                       service_type=None, ref=ping_id)
+    post(envelope(h))
 
 
 def start_mock():
@@ -181,6 +191,9 @@ def check(name, fn):
         ok, detail = fn()
     except Exception as e:  # noqa: BLE001
         ok, detail = False, f"exception: {e!r}"
+    if ok is None:  # voorwaarde niet aanwezig: overslaan, geen fout
+        print(f"  [SKIP] {name}  -> {detail}")
+        return
     results.append((name, ok, detail))
     print(f"  [{'PASS' if ok else 'FAIL'}] {name}" + ("" if ok else f"  -> {detail}"))
 
@@ -251,6 +264,15 @@ def main():
         post(ping_xml(ping_id))[0] in (200, 202, 204)
         and bool(wait_for(lambda: any(ping_id in b and "Pong" in b for b in received))),
         f"partner kreeg {len(received)} berichten"))
+
+    def admin_ping():
+        s, b = http("POST", f"{ORCH}/api/admin/cpa/{CPA_ID}/partners/{PARTNER}/ping",
+                    json.dumps({"fromPartyId": OWN}), {"Content-Type": "application/json"})
+        r = json.loads(b)
+        if r.get("errorCode") == "INVALID_SENDER":
+            return None, "geen eigen identiteit (KEYSTORE_PATH met OIN in subject serialNumber)"
+        return bool(r.get("success")) and "asynchroon" in r.get("message", ""), f"http={s} {r}"
+    check("Admin-ping met partner die async antwoordt -> geen fout, Pong zichtbaar", admin_ping)
 
     print("\nOutbound + ACK-controles")
     n = len(received)

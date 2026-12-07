@@ -111,7 +111,9 @@ class ConnectivityPingServiceTest {
     }
 
     @Test
-    void ping_emptyResponseOnSyncChannel_staysInvalidPong() {
+    void ping_emptyResponseOnExplicitSyncChannel_staysInvalidPong() {
+        when(cpaValidationService.getDeliveryChannel(CPA_ID, FROM_PARTY)).thenReturn(
+            DeliveryChannelDto.builder().syncReplyMode("signalsAndResponse").build());
         when(outboundSoapClient.send(anyString(), anyString(), anyString(), anyString(), anyString()))
             .thenReturn(null);
 
@@ -119,6 +121,30 @@ class ConnectivityPingServiceTest {
 
         assertThat(result.success()).isFalse();
         assertThat(result.errorCode()).isEqualTo("INVALID_PONG");
+    }
+
+    @Test
+    void ping_emptyResponseWithUnknownSyncMode_isAcceptedWithWarning() {
+        when(outboundSoapClient.send(anyString(), anyString(), anyString(), anyString(), anyString()))
+            .thenReturn(null);
+
+        ConnectivityPingResult result = service.ping(CPA_ID, FROM_PARTY, TO_PARTY);
+
+        assertThat(result.success()).isTrue();
+        assertThat(result.message()).contains("nog geen Pong");
+    }
+
+    @Test
+    void ping_emptySoapEnvelopeWithoutMessageHeader_waitsForAsyncPong() throws Exception {
+        when(outboundSoapClient.send(anyString(), anyString(), anyString(), anyString(), anyString()))
+            .thenReturn(soapHelper.createEmptyResponse());
+        when(messageRepository.findFirstByRefToMessageIdAndDirection(anyString(), eq(MessageDirection.INBOUND)))
+            .thenReturn(Optional.of(pongRow(MessageStatus.DELIVERED)));
+
+        ConnectivityPingResult result = service.ping(CPA_ID, FROM_PARTY, TO_PARTY);
+
+        assertThat(result.success()).isTrue();
+        assertThat(result.message()).isEqualTo("Pong ontvangen (asynchroon)");
     }
 
     @Test
