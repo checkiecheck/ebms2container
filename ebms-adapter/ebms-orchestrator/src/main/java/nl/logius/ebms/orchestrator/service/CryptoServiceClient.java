@@ -57,9 +57,20 @@ public class CryptoServiceClient {
 
     public String sign(String xmlContent, String keyAlias, String messageId,
             String hashFunction, String signatureAlgorithm) {
+        return sign(xmlContent, keyAlias, messageId, hashFunction, signatureAlgorithm, Map.of());
+    }
+
+    /**
+     * Zoals hierboven, maar dekt ook bijlagen in dezelfde handtekening. De crypto-service krijgt alleen de
+     * digest (base64 SHA-256) per Content-ID, nooit de bytes.
+     *
+     * @param attachmentDigests Content-ID (zonder {@code <>}) naar base64-digest, in verzendvolgorde
+     */
+    public String sign(String xmlContent, String keyAlias, String messageId,
+            String hashFunction, String signatureAlgorithm, Map<String, String> attachmentDigests) {
         log.debug("[CRYPTO] Ondertekenen: messageId={} keyAlias={}", messageId, keyAlias);
         try {
-            Map<String, String> request = new java.util.HashMap<>();
+            Map<String, Object> request = new java.util.HashMap<>();
             request.put("xmlContent", xmlContent);
             request.put("keyAlias", keyAlias);
             request.put("messageId", messageId);
@@ -68,6 +79,11 @@ public class CryptoServiceClient {
             }
             if (signatureAlgorithm != null && !signatureAlgorithm.isBlank()) {
                 request.put("signatureAlgorithm", signatureAlgorithm);
+            }
+            if (attachmentDigests != null && !attachmentDigests.isEmpty()) {
+                request.put("attachmentDigests", attachmentDigests.entrySet().stream()
+                    .map(e -> Map.of("contentId", e.getKey(), "digestValue", e.getValue()))
+                    .toList());
             }
             ResponseEntity<SignResponse> response = cryptoRestClient.post()
                 .uri("/api/crypto/sign")

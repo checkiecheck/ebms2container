@@ -68,6 +68,30 @@ class FileSystemPayloadStoreTest {
         assertThat(store.read(ref)).hasSize(1);
     }
 
+    @Test
+    void store_streamsAndReportsSizeAndSha256() throws Exception {
+        FileSystemPayloadStore store = new FileSystemPayloadStore(root.toString(), 1024);
+
+        StoredPayload stored = store.store("upload", "abc", new java.io.ByteArrayInputStream("hello".getBytes()));
+
+        assertThat(stored.ref()).isEqualTo("upload/abc");
+        assertThat(stored.size()).isEqualTo(5);
+        assertThat(stored.sha256()).isEqualTo("2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824");
+        assertThat(store.read(stored.ref())).isEqualTo("hello".getBytes());
+    }
+
+    @Test
+    void store_abortsOversizedStreamWithoutLeavingFiles() throws Exception {
+        FileSystemPayloadStore store = new FileSystemPayloadStore(root.toString(), 4);
+
+        assertCode(() -> store.store("upload", "big", new java.io.ByteArrayInputStream(new byte[10])),
+            "PAYLOAD_TOO_LARGE");
+
+        try (var files = Files.walk(root)) {
+            assertThat(files.filter(Files::isRegularFile)).isEmpty();
+        }
+    }
+
     private void assertCode(Runnable action, String code) {
         assertThatThrownBy(action::run).isInstanceOf(EbmsException.class)
             .satisfies(e -> assertThat(((EbmsException) e).getErrorCode()).isEqualTo(code));

@@ -3,10 +3,13 @@ package nl.logius.ebms.crypto.service;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import nl.logius.ebms.common.exception.XmlSecurityException;
+import nl.logius.ebms.crypto.dto.AttachmentDigest;
 import nl.logius.ebms.crypto.entity.CryptoAuditLogEntity;
 import nl.logius.ebms.crypto.repository.CryptoAuditLogRepository;
 import org.apache.xml.security.Init;
 import org.apache.xml.security.c14n.Canonicalizer;
+import org.apache.xml.security.algorithms.SignatureAlgorithm;
+import org.apache.xml.security.signature.SignedInfo;
 import org.apache.xml.security.signature.XMLSignature;
 import org.apache.xml.security.transforms.Transforms;
 import org.apache.xml.security.utils.Constants;
@@ -29,6 +32,8 @@ import java.security.PrivateKey;
 import java.security.PublicKey;
 import java.security.cert.CertificateFactory;
 import java.security.cert.X509Certificate;
+import java.util.Base64;
+import java.util.List;
 
 /**
  * XML-DSig ondertekening en verificatie conform:
@@ -50,6 +55,8 @@ import java.security.cert.X509Certificate;
 @RequiredArgsConstructor
 @Slf4j
 public class XmlSigningService {
+
+    private static final String DIGEST_SHA256 = "http://www.w3.org/2001/04/xmlenc#sha256";
 
     private final KeyStoreService         keyStoreService;
     private final CryptoAuditLogRepository auditLogRepository;
@@ -75,8 +82,18 @@ public class XmlSigningService {
         return sign(xmlContent, keyAlias, messageId, null, null);
         }
 
-        public String sign(String xmlContent, String keyAlias, String messageId,
+    public String sign(String xmlContent, String keyAlias, String messageId,
             String requestedHashFunction, String requestedSignatureAlgorithm) {
+        return sign(xmlContent, keyAlias, messageId, requestedHashFunction, requestedSignatureAlgorithm, null);
+    }
+
+    /**
+     * Zoals {@link #sign(String, String, String, String, String)}, met extra {@code cid:}-references voor
+     * bijlagen. De digests zijn vooraf door de aanroeper berekend; de bytes zelf zijn hier niet nodig.
+     */
+    public String sign(String xmlContent, String keyAlias, String messageId,
+            String requestedHashFunction, String requestedSignatureAlgorithm,
+            List<AttachmentDigest> attachmentDigests) {
         long startMs = System.currentTimeMillis();
         try {
             Document doc = parseXml(xmlContent);
@@ -134,12 +151,28 @@ public class XmlSigningService {
             // dat vervallen is in Santuario 3.0.6)
             signature.addDocument("", transforms, digestAlgo);
 
+            boolean withAttachments = attachmentDigests != null && !attachmentDigests.isEmpty();
+            if (withAttachments) {
+                if (!DIGEST_SHA256.equals(digestAlgo)) {
+                    throw new XmlSecurityException(
+                        "Bijlagen kunnen alleen met SHA-256 als digest-algoritme worden ondertekend");
+                }
+                for (AttachmentDigest attachment : attachmentDigests) {
+                    // Zonder transforms: de digest gaat over de ruwe bytes van het MIME-deel
+                    signature.addDocument("cid:" + attachment.getContentId(), null, digestAlgo);
+                }
+            }
+
             // Voeg KeyInfo toe (certificaat voor verificatie)
             signature.addKeyInfo(cert);
             signature.addKeyInfo(cert.getPublicKey());
 
             // Onderteken
-            signature.sign(privateKey);
+            if (withAttachments) {
+                signWithPresetDigests(signature, privateKey, attachmentDigests);
+            } else {
+                signature.sign(privateKey);
+            }
 
             String signedXml = serializeDocument(doc);
             persistAudit("XML_SIGN", keyAlias, messageId, "SUCCESS", null, null,
@@ -159,6 +192,31 @@ public class XmlSigningService {
                 (int)(System.currentTimeMillis() - startMs));
             throw new XmlSecurityException("XML-ondertekening mislukt: " + e.getMessage(), e);
         }
+    }
+
+    /**
+     * Ondertekent zoals {@link XMLSignature#sign}, maar neemt de digests van de {@code cid:}-references
+     * over van de aanroeper in plaats van de bijlage-bytes te dereferencen. Reference 0 (de envelop)
+     * wordt gewoon berekend.
+     */
+    private void signWithPresetDigests(XMLSignature signature, PrivateKey privateKey,
+                                       List<AttachmentDigest> attachmentDigests) throws Exception {
+        SignedInfo signedInfo = signature.getSignedInfo();
+        signedInfo.item(0).generateDigestValue();
+        for (int i = 0; i < attachmentDigests.size(); i++) {
+            Element reference = signedInfo.item(i + 1).getElement();
+            Node digestValue = reference.getElementsByTagNameNS(Constants.SignatureSpecNS, "DigestValue").item(0);
+            digestValue.setTextContent(attachmentDigests.get(i).getDigestValue());
+        }
+
+        ByteArrayOutputStream canonicalSignedInfo = new ByteArrayOutputStream();
+        signedInfo.signInOctetStream(canonicalSignedInfo);
+        SignatureAlgorithm algorithm = signedInfo.getSignatureAlgorithm();
+        algorithm.initSign(privateKey);
+        algorithm.update(canonicalSignedInfo.toByteArray());
+        byte[] value = algorithm.sign();
+        signature.getElement().getElementsByTagNameNS(Constants.SignatureSpecNS, "SignatureValue").item(0)
+            .setTextContent(Base64.getEncoder().encodeToString(value));
     }
 
     // ── Verificatie ───────────────────────────────────────────────────────

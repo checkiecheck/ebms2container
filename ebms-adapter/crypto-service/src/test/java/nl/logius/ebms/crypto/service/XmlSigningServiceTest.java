@@ -213,6 +213,73 @@ class XmlSigningServiceTest {
 
     // ── Helpers ───────────────────────────────────────────────────────────
 
+    @Test
+    void sign_withAttachmentDigests_addsCidReferencesAndYieldsFullyValidSignature() throws Exception {
+        byte[] attachment = "<afleverRequest>binair \u00e9</afleverRequest>".getBytes(StandardCharsets.UTF_8);
+        String digest = java.util.Base64.getEncoder().encodeToString(
+            java.security.MessageDigest.getInstance("SHA-256").digest(attachment));
+        String soapXml =
+            "<soapenv:Envelope xmlns:soapenv=\"" + SOAP11_NS + "\">" +
+            "  <soapenv:Header/>" +
+            "  <soapenv:Body><Manifest href=\"cid:att-1\"/></soapenv:Body>" +
+            "</soapenv:Envelope>";
+
+        String signed = service.sign(soapXml, ALIAS, "msg-att", null, null,
+            java.util.List.of(new nl.logius.ebms.crypto.dto.AttachmentDigest("att-1", digest)));
+
+        Document document = parse(signed);
+        NodeList references = document.getElementsByTagNameNS(Constants.SignatureSpecNS, "Reference");
+        assertThat(references.getLength()).isEqualTo(2);
+        assertThat(((Element) references.item(0)).getAttribute("URI")).isEmpty();
+        assertThat(((Element) references.item(1)).getAttribute("URI")).isEqualTo("cid:att-1");
+        assertThat(references.item(1).getTextContent().trim()).isEqualTo(digest);
+
+        // Volledige verificatie (SignatureValue + beide digests) met de echte bijlage-bytes
+        org.apache.xml.security.signature.XMLSignature signature = new org.apache.xml.security.signature.XMLSignature(
+            (Element) document.getElementsByTagNameNS(Constants.SignatureSpecNS, "Signature").item(0), "");
+        signature.addResourceResolver(new org.apache.xml.security.utils.resolver.ResourceResolverSpi() {
+            @Override
+            public org.apache.xml.security.signature.XMLSignatureInput engineResolveURI(
+                    org.apache.xml.security.utils.resolver.ResourceResolverContext context) {
+                return new org.apache.xml.security.signature.XMLSignatureInput(attachment);
+            }
+
+            @Override
+            public boolean engineCanResolveURI(org.apache.xml.security.utils.resolver.ResourceResolverContext context) {
+                return "cid:att-1".equals(context.uriToResolve);
+            }
+        });
+        assertThat(signature.checkSignatureValue(certificate)).isTrue();
+
+        // Andere bytes => digest komt niet meer overeen
+        signature = new org.apache.xml.security.signature.XMLSignature(
+            (Element) document.getElementsByTagNameNS(Constants.SignatureSpecNS, "Signature").item(0), "");
+        signature.addResourceResolver(new org.apache.xml.security.utils.resolver.ResourceResolverSpi() {
+            @Override
+            public org.apache.xml.security.signature.XMLSignatureInput engineResolveURI(
+                    org.apache.xml.security.utils.resolver.ResourceResolverContext context) {
+                return new org.apache.xml.security.signature.XMLSignatureInput("gewijzigd".getBytes());
+            }
+
+            @Override
+            public boolean engineCanResolveURI(org.apache.xml.security.utils.resolver.ResourceResolverContext context) {
+                return "cid:att-1".equals(context.uriToResolve);
+            }
+        });
+        assertThat(signature.checkSignatureValue(certificate)).isFalse();
+    }
+
+    @Test
+    void sign_withAttachmentDigestsAndNonSha256Digest_isRejected() {
+        String soapXml =
+            "<soapenv:Envelope xmlns:soapenv=\"" + SOAP11_NS + "\"><soapenv:Header/><soapenv:Body/></soapenv:Envelope>";
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.sign(soapXml, ALIAS, "msg-sha1-att",
+                "http://www.w3.org/2000/09/xmldsig#sha1", "http://www.w3.org/2000/09/xmldsig#rsa-sha1",
+                java.util.List.of(new nl.logius.ebms.crypto.dto.AttachmentDigest("att-1", "AAAA"))))
+            .hasMessageContaining("SHA-256");
+    }
+
     private Element findSignatureParent(String signedXml) throws Exception {
         Document doc = parse(signedXml);
         NodeList sigs = doc.getElementsByTagNameNS(Constants.SignatureSpecNS, "Signature");

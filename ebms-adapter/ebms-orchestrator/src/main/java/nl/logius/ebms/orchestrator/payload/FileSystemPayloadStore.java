@@ -5,11 +5,17 @@ import nl.logius.ebms.common.exception.EbmsException;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.StandardCopyOption;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.HexFormat;
 import java.util.UUID;
 
 /**
@@ -32,6 +38,26 @@ public class FileSystemPayloadStore implements PayloadStore {
 
     @Override
     public byte[] read(String ref) {
+        Path path = locate(ref);
+        try {
+            return Files.readAllBytes(path);
+        } catch (IOException e) {
+            throw new EbmsException("PAYLOAD_NOT_FOUND", "Payload niet leesbaar: " + ref, e);
+        }
+    }
+
+    @Override
+    public PayloadContent open(String ref) {
+        Path path = locate(ref);
+        try {
+            return new PayloadContent(Files.newInputStream(path), Files.size(path));
+        } catch (IOException e) {
+            throw new EbmsException("PAYLOAD_NOT_FOUND", "Payload niet leesbaar: " + ref, e);
+        }
+    }
+
+    /** Valideert de verwijzing (binnen de store, bestaand, niet te groot) en geeft het bestandspad. */
+    private Path locate(String ref) {
         Path path = resolve(ref);
         try {
             if (!Files.isRegularFile(path)) {
@@ -44,7 +70,7 @@ public class FileSystemPayloadStore implements PayloadStore {
                 throw new EbmsException("PAYLOAD_TOO_LARGE",
                     "Payload " + ref + " is groter dan " + maxBytes + " bytes");
             }
-            return Files.readAllBytes(path);
+            return path;
         } catch (IOException e) {
             throw new EbmsException("PAYLOAD_NOT_FOUND", "Payload niet leesbaar: " + ref, e);
         }
@@ -56,13 +82,30 @@ public class FileSystemPayloadStore implements PayloadStore {
             throw new EbmsException("PAYLOAD_TOO_LARGE",
                 "Payload is groter dan " + maxBytes + " bytes (" + content.length + ")");
         }
+        return store(folder, name, new ByteArrayInputStream(content)).ref();
+    }
+
+    @Override
+    public StoredPayload store(String folder, String name, InputStream content) {
         String ref = sanitize(folder) + "/" + sanitize(name);
         Path target = resolve(ref);
+        MessageDigest digest = newDigest();
+        long size = 0;
         try {
             Files.createDirectories(target.getParent());
             Path temp = Files.createTempFile(target.getParent(), ".tmp-" + UUID.randomUUID(), ".part");
-            try {
-                Files.write(temp, content);
+            try (OutputStream out = Files.newOutputStream(temp)) {
+                byte[] buffer = new byte[64 * 1024];
+                int read;
+                while ((read = content.read(buffer)) != -1) {
+                    size += read;
+                    if (size > maxBytes) {
+                        throw new EbmsException("PAYLOAD_TOO_LARGE", "Payload is groter dan " + maxBytes + " bytes");
+                    }
+                    digest.update(buffer, 0, read);
+                    out.write(buffer, 0, read);
+                }
+                out.close();
                 Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
             } finally {
                 Files.deleteIfExists(temp);
@@ -70,7 +113,15 @@ public class FileSystemPayloadStore implements PayloadStore {
         } catch (IOException e) {
             throw new EbmsException("TEMPORARY_FAILURE", "Payload kon niet worden opgeslagen: " + e.getMessage(), e);
         }
-        return ref;
+        return new StoredPayload(ref, size, HexFormat.of().formatHex(digest.digest()));
+    }
+
+    private static MessageDigest newDigest() {
+        try {
+            return MessageDigest.getInstance("SHA-256");
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     private Path resolve(String ref) {

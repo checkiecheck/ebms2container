@@ -37,6 +37,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.mockito.ArgumentCaptor;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.containers.RabbitMQContainer;
@@ -55,15 +56,20 @@ import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Base64;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Map;
 import java.util.Random;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyMap;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -191,18 +197,44 @@ class MultipartPipelineIntegrationTest {
     }
 
     @Test
-    @DisplayName("Uitgaand: bijlage bij een ondertekend profiel wordt geweigerd; er wordt niets verstuurd")
-    void outbound_attachmentWithSignedProfile_isRefusedWithoutSending() throws Exception {
+    @DisplayName("Uitgaand: bijlage bij een ondertekend profiel gaat mee; crypto-service krijgt alleen de digest per Content-ID")
+    @SuppressWarnings("unchecked")
+    void outbound_attachmentWithSignedProfile_signsWithAttachmentDigest() throws Exception {
         String service = "urn:test:service:out-signed";
         stubOutboundRoute(service, "osb-be-s", true);
+        byte[] pdf = {1, 2, 3};
         Files.createDirectories(STORE.resolve("out"));
-        Files.write(STORE.resolve("out/signed.pdf"), new byte[] {1, 2, 3});
+        Files.write(STORE.resolve("out/signed.pdf"), pdf);
+        when(cryptoServiceClient.sign(anyString(), anyString(), anyString(), any(), any(), anyMap()))
+            .thenAnswer(invocation -> invocation.getArgument(0));
 
         publishOutbound("mp-out-signed", service, List.of(
             PayloadAttachment.builder().contentType("application/pdf").ref("out/signed.pdf").build()));
 
-        awaitOutboundStatus("mp-out-signed", MessageStatus.FAILED);
-        assertThat(outbound("mp-out-signed").getErrorMessage()).contains("ATTACHMENTS_NOT_SUPPORTED");
+        awaitOutboundStatus("mp-out-signed", MessageStatus.DELIVERED);
+        ArgumentCaptor<Map<String, String>> digests = ArgumentCaptor.forClass(Map.class);
+        verify(cryptoServiceClient).sign(anyString(), anyString(), eq("mp-out-signed"), any(), any(), digests.capture());
+        String contentId = attachmentService.find("mp-out-signed").get(0).getContentId();
+        assertThat(digests.getValue()).containsOnlyKeys(contentId);
+        assertThat(digests.getValue().get(contentId)).isEqualTo(
+            Base64.getEncoder().encodeToString(HexFormat.of().parseHex(sha256(pdf))));
+        assertThat(MultipartRelated.parse(partnerBody.get(), partnerContentType.get()).attachments())
+            .singleElement().satisfies(part -> assertThat(part.content()).isEqualTo(pdf));
+    }
+
+    @Test
+    @DisplayName("Uitgaand: bijlage bij een versleuteld profiel wordt geweigerd; er wordt niets verstuurd")
+    void outbound_attachmentWithEncryptedProfile_isRefusedWithoutSending() throws Exception {
+        String service = "urn:test:service:out-encrypted";
+        stubOutboundRoute(service, "osb-be-e", false);
+        Files.createDirectories(STORE.resolve("out"));
+        Files.write(STORE.resolve("out/enc.pdf"), new byte[] {1, 2, 3});
+
+        publishOutbound("mp-out-enc", service, List.of(
+            PayloadAttachment.builder().contentType("application/pdf").ref("out/enc.pdf").build()));
+
+        awaitOutboundStatus("mp-out-enc", MessageStatus.FAILED);
+        assertThat(outbound("mp-out-enc").getErrorMessage()).contains("ATTACHMENTS_NOT_SUPPORTED");
         assertThat(partnerBody.get()).isNull();
     }
 

@@ -54,7 +54,8 @@ public class CryptoController {
             request.getKeyAlias(),
             request.getMessageId(),
             request.getHashFunction(),
-            request.getSignatureAlgorithm());
+            request.getSignatureAlgorithm(),
+            request.getAttachmentDigests());
 
         return ResponseEntity.ok(SignResponse.builder()
             .signedXml(signedXml)

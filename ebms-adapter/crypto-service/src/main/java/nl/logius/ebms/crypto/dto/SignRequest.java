@@ -29,4 +29,8 @@ public class SignRequest {
     private String hashFunction;
 
     private String signatureAlgorithm;
+
+    /** Optioneel: bijlagen die als {@code cid:}-reference in dezelfde handtekening worden gedekt. */
+    @jakarta.validation.Valid
+    private java.util.List<AttachmentDigest> attachmentDigests;
 }

@@ -23,7 +23,11 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.messaging.handler.annotation.Header;
 import org.springframework.stereotype.Service;
 
+import java.util.Base64;
+import java.util.HexFormat;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
@@ -128,13 +132,13 @@ public class OutboundMessageService {
             boolean awaitAsyncSignal = isAsyncReplyMode(channel);
             boolean requireSignature = CpaSignaturePolicy.requiresSignature(route);
 
-            // ── 1c. Bijlagen laden (alleen ongetekend/onversleuteld ondersteund) ──
+            // ── 1c. Bijlagen laden (ondertekend wordt ondersteund, versleuteld nog niet) ──
             List<AttachmentService.Loaded> attachments =
                 message.getAttachments() == null || message.getAttachments().isEmpty()
                     ? List.of() : attachmentService.loadForSend(message.getAttachments());
-            if (!attachments.isEmpty() && (requireSignature || profile.requiresEncryption())) {
+            if (!attachments.isEmpty() && profile.requiresEncryption()) {
                 throw new EbmsException("ATTACHMENTS_NOT_SUPPORTED",
-                    "Bijlagen worden nog niet ondersteund bij ondertekende of versleutelde profielen");
+                    "Bijlagen worden nog niet ondersteund bij versleutelde profielen");
             }
 
             // ── 2. SOAP-envelop opbouwen ──────────────────────────────────
@@ -149,8 +153,11 @@ public class OutboundMessageService {
                 String signingAlias = defaultSigningKeyAlias;
                 log.info("[OUTBOUND] Signing: messageId={} alias={} hashFunction={} signatureAlgorithm={}",
                     messageId, signingAlias, route.getHashFunction(), route.getSignatureAlgorithm());
-                rawSoapXml = cryptoServiceClient.sign(rawSoapXml, signingAlias, messageId,
-                    route.getHashFunction(), route.getSignatureAlgorithm());
+                rawSoapXml = attachments.isEmpty()
+                    ? cryptoServiceClient.sign(rawSoapXml, signingAlias, messageId,
+                        route.getHashFunction(), route.getSignatureAlgorithm())
+                    : cryptoServiceClient.sign(rawSoapXml, signingAlias, messageId,
+                        route.getHashFunction(), route.getSignatureAlgorithm(), attachmentDigests(attachments));
             }
 
             // ── 4. Encryptie (indien vereist door profiel) ─────────────────
@@ -288,6 +295,16 @@ public class OutboundMessageService {
             return header.getMessageInfo().getMessageId();
         }
         return null;
+    }
+
+    /** Base64-SHA-256 per Content-ID, zoals die als {@code DigestValue} in de handtekening komt. */
+    private static Map<String, String> attachmentDigests(List<AttachmentService.Loaded> attachments) {
+        Map<String, String> digests = new LinkedHashMap<>();
+        for (AttachmentService.Loaded attachment : attachments) {
+            digests.put(attachment.metadata().getContentId(), Base64.getEncoder()
+                .encodeToString(HexFormat.of().parseHex(attachment.metadata().getSha256())));
+        }
+        return digests;
     }
 
     private String extractToPartyId(EbxmlMessageHeader header) {
