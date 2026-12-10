@@ -47,6 +47,7 @@ details met raw SOAP en bijlagen, CPA-beheer, eigen identiteit en connectiviteit
 | U8 | Opnieuw verzenden en inzicht in de DLQ | 💬 | Vraagt een ontwerpkeuze (zelfde `messageId`, idempotentie) en backend-werk |
 | U9 | CPA-API's vanuit de UI via de orchestrator laten lopen | ⏳ | Eerder genoemd ("later"). Hier hangen de server-side filters (U4, U5) aan |
 | U10 | Oude velden `payloadRef` en `payloadContentType` in de details | 💬 | Horen bij het oude single-payloadformaat; bijlagen zijn leidend |
+| U11 | Status uit het CPA-XML (`proposed`) niet meer tonen in de CPA-kaart | ✅ | Verwarrend naast de adapter-status; die bepaalt het verkeer. De upload-mapping (XML-status naar startwaarde) is ongewijzigd |
 
 ---
 
@@ -101,7 +102,32 @@ Besluit: de store is nog niet uitgekristalliseerd. `PayloadStore` is een interfa
 
 ---
 
-## 6. Bewust afgewezen (voor de volledigheid)
+## 6. CPA- en certificaatvernieuwing
+
+Uitgangspunt: een vernieuwing betekent oud en nieuw CPA tijdelijk naast elkaar registreren. De BO stapt dus
+altijd zelf over op de nieuwe `cpaId`; de adapter kiest nooit automatisch een CPA (anders is niet meer
+duidelijk onder welke overeenkomst een bericht is verstuurd). Twee actieve CPA's met dezelfde services
+botsen niet: alles is uniek per `cpa_id` en de inbound-queue is per service.
+
+| # | Item | Status | Opmerking |
+|---|---|---|---|
+| C1 | Ondertekenen met de sleutel die bij het eigen certificaat in de CPA hoort | ⏳ | Nu één vaste alias (`ebms.outbound.signing-key-alias`), ook voor onze ACK's. Zelfde matching als mTLS (`OutboundSslContextFactory.selectAlias`): eigen certificaten uit de CPA (gebruik `SIGNING`/`SIGNING_ENCRYPTION`, anders alle) naar alias. De orchestrator stuurt de publieke certificaten mee; de crypto-service kiest de alias, de sleutels blijven daar. Terugval op de vaste alias met waarschuwing. Matching-code in `ebms-common` |
+| C2 | Optie `ebms.outbound.signing-strict` | ⏳ | Aan: geen match betekent niet verzenden, in plaats van stil met de verkeerde sleutel ondertekenen. Standaard uit |
+| C3 | Status `DRAINING` voor de oude CPA | ⏳ | Alleen nog ACK's en signalen voor bestaande berichten, geen nieuw uitgaand verkeer. Nu is suspenderen een harde stop: ACK's onder de oude CPA worden genegeerd en berichten blijven `SENT` |
+| C4 | Keystore van de crypto-service herladen zonder herstart | ⏳ | Wordt nu alleen bij het opstarten geladen. De orchestrator pikt wijzigingen wel zelf op (mTLS-cache en identiteit). Beide keystores moeten dezelfde sleutels bevatten |
+| C5 | Waarschuwing bij een bijna verlopen eigen certificaat | ⏳ | Bijvoorbeeld 30 dagen vooraf, in UI en log. `notAfter` is al bekend in `/api/admin/identity` |
+| C6 | Geldigheidsdatums van de CPA (begin/eind) afdwingen | ⏳ | Worden nu opgeslagen, bij verkeer niet gecontroleerd; alleen een logwaarschuwing bij laden. Beslissen of dit gewenst is |
+| C7 | Partnercertificaat vernieuwen | ✅ | De verificatie probeert alle geldige certificaten van de afzender binnen één CPA; een tweede CPA is hiervoor niet nodig |
+| C8 | Beheer-draaiboek | ⏳ | Certificaat in beide keystores, crypto-service herladen, nieuwe CPA laden, BO schakelt over, wachten op alle ACK's, oude CPA suspenderen |
+
+Buiten scope (bewust): encryptie en decryptie (`-e`-profielen). Ter info voor later: uitgaand versleutelen gebruikt de
+partij-OIN als keystore-alias (`recipientAlias = toPartyId`) in plaats van het certificaat uit de CPA, waardoor een
+partnercertificaat niet voor twee CPA's tegelijk kan verschillen; bij ontsleutelen hoort de sleutelkeuze bij de
+`EncryptedKey` in het bericht en niet bij de CPA.
+
+---
+
+## 7. Bewust afgewezen (voor de volledigheid)
 
 | Item | Reden |
 |---|---|
@@ -118,5 +144,6 @@ Besluit: de store is nog niet uitgekristalliseerd. `PayloadStore` is een interfa
 | 1–5 | Structuur, modellen, SOAP/CPA, XML-DSig/Enc, Reliable Messaging, E2E, Helm | ✅ |
 | Release 1.0 / 1.1 | Go-live, mTLS, anti-spoofing, watchdog | ✅ |
 | Bijlagen en payload-API | Multipart, upload/download, ondertekend uitgaand, bestandsnamen | ✅ (inkomend ondertekend: B1) |
-| Beheer-UI vervolg | U1–U3 gereed; U4/U5 wachten op de proxy (U9); U6–U8, U10 open | 🔶 |
+| Beheer-UI vervolg | U1–U3 en U11 gereed; U4/U5 wachten op de proxy (U9); U6–U8, U10 open | 🔶 |
+| Certificaat- en CPA-vernieuwing | Sectie 6 (C1–C8) | ⏳ |
 | Productie-klaar | Secties 4 en 5 | ⏳ |
