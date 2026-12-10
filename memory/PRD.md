@@ -644,6 +644,7 @@ INBOUND bericht dat vastzat op PROCESSING liep elke ~10 minuten in een eindeloze
   `SecurityFailure`, die niet in `NON_RETRYABLE_ERROR_CODES` staat → `nack(requeue=true)` →
   RabbitMQ herlevert onmiddellijk (sub-second tight loop in de logs) een bericht dat sowieso nooit
   kan slagen (structurele datafout, geen tijdelijke crypto-service-uitval).
+- **Status (december 2026): opgelost.** `OutboundMessageService.resolveMessageId` valt terug op `header.messageInfo.messageId`; ontbreken beide, dan `nack` zonder requeue (DLQ). `SecurityFailure` staat in `NON_RETRYABLE_ERROR_CODES`.
 - **Akkoord (geparkeerd, nog niet gebouwd):** optie A — `OutboundMessageService` valt terug op
   `header.getMessageInfo().getMessageId()` als het top-level `messageId` ontbreekt, zodat
   producenten het niet dubbel hoeven aan te leveren. (Optie B – vroege validatie/nack-zonder-
@@ -837,6 +838,8 @@ INBOUND bericht dat vastzat op PROCESSING liep elke ~10 minuten in een eindeloze
   sandbox — alleen mock-niveau bewijs van de call-chain (bevestigd correct, incl. reverse lookup
   en fail-safe-tak).
 
+> **Actueel overzicht van alle open punten:** zie [`ebms-adapter/ROADMAP.md`](../ebms-adapter/ROADMAP.md). De secties hieronder blijven als historie en onderbouwing.
+
 ### P0 – Fase 4: auditor-service (GEPARKEERD IN BACKLOG)
 - **Discussie (augustus 2026):** gebruiker wil niet noodzakelijk een eigen microservice bouwen
   om `ebms.audit.events` (queue bestaat al, zie `RabbitMqConfig.QUEUE_AUDIT`, gepubliceerd door
@@ -869,8 +872,9 @@ INBOUND bericht dat vastzat op PROCESSING liep elke ~10 minuten in een eindeloze
 - **Kanaalkeuze:** de huidige lookup op CPA + partner gebruikt het eerste afleveringskanaal. Dit is
   acceptabel zolang kanalen voor dezelfde partner dezelfde host gebruiken. Later waarschuwing of
   verplichte `channelId` toevoegen wanneer meerdere unieke hosts worden gedetecteerd.
-- [ ] `fromPartyId` server-side tegen de CPA valideren of vanuit de CPA afleiden; niet uitsluitend
-  vertrouwen op de requestbody van de admin-UI.
+- [x] `fromPartyId` server-side tegen de CPA valideren of vanuit de CPA afleiden; niet uitsluitend
+  vertrouwen op de requestbody van de admin-UI. (Gereed: `OwnIdentityService.rejectionReasonForSender` in
+  `ConnectivityPingController`; getest in `OwnIdentityServiceTest`.)
 - [ ] Alleen Ping toestaan voor een actieve en niet-verlopen CPA, tenzij beheer expliciet ook
   geschorste CPA's moet kunnen testen.
 - [ ] Pong volledig correleren: naast Service/Action/RefToMessageId ook CPA ID, Conversation ID en
@@ -897,7 +901,7 @@ INBOUND bericht dat vastzat op PROCESSING liep elke ~10 minuten in een eindeloze
 - [ ] Prometheus/Grafana monitoring dashboards
 - [ ] WSDL-generatie voor het SOAP-endpoint
 - [ ] SOAP MTOM-attachment verwerking
-- [ ] ACK-ontvangst verwerking (inkomende Acknowledgment berichten)
+- [x] ACK-ontvangst verwerking (inkomende Acknowledgment berichten) – gedekt door `e2e/run_e2e.py` (geldige ACK -> DELIVERED, ACK's van vreemde partijen genegeerd)
 
 ### P2 – Code review remainder (geparkeerd – 1 oktober 2026)
 - [ ] Productiesecrets volledig uit defaults en repositoryvoorbeelden verwijderen;
@@ -947,5 +951,33 @@ INBOUND bericht dat vastzat op PROCESSING liep elke ~10 minuten in een eindeloze
 - [x] Uitgaand: `EbmsOutboundMessage.attachments[{contentType, ref, contentId?, sha256?, size?}]`; bytes uit de payload-store (`ebms.payload.store-path`, max `ebms.payload.max-bytes`), verzonden als `multipart/related` met `eb:Manifest` (Body, alleen `cid:`), root `text/xml; charset=UTF-8`, binair zonder Content-Transfer-Encoding, `SOAPAction "ebXML"` (spec: Logius Digikoppeling ebMS2, 5.1.10/5.1.11/5.11).
 - [x] Inkomend: `RawPayloadCaptureInterceptor` parseert multipart (root-XML apart), manifest en MIME-delen moeten 1-op-1 overeenkomen (`MimeProblem`), bijlagen naar de payload-store, metadata in `EbmsInboundMessage.attachments` en tabel `ebms_attachment` (V8).
 - [x] Retry neemt de geregistreerde bijlagen mee. Padtraversal in `ref` wordt geweigerd.
-- [ ] Bijlagen bij ondertekende/versleutelde profielen worden expliciet geweigerd (`ATTACHMENTS_NOT_SUPPORTED` / `NotSupported`): handtekening over `cid:`-referenties, resolver in crypto-service en ACK met `ds:Reference` nog te bouwen.
+- [x] Uitgaand met ondertekend profiel: zie sectie "Ondertekende bijlagen" hieronder.
+- [ ] Inkomend ondertekend met bijlage (`NotSupported`) en bijlagen bij versleutelde profielen (`ATTACHMENTS_NOT_SUPPORTED`): `verify` moet de `cid:`-references met opgeslagen bytes kunnen oplossen; ACK met `ds:Reference` nog te bouwen.
 - Te verifiëren in de OASIS ebMS 2.0-spec: foutcode voor een onoplosbare cid (nu `MimeProblem`), `start`/`type`-parameters.
+
+## Payload-API (upload/download) – december 2026
+- [x] `POST /api/payloads`: ruwe bytes (geen multipart/base64), `Content-Type` van de aanroeper, optioneel `X-Filename`. Wordt naar schijf gestreamd (64 KB-blokken); grootte en SHA-256 worden onderweg bepaald. Antwoord `201 {ref, contentType, size, sha256, fileName}`; `400` bij lege body, `413` boven `ebms.payload.max-bytes` (25 MB). Een afgebroken stream laat geen restbestand achter.
+- [x] `GET /api/payloads?ref=...`: streamt de bytes (`application/octet-stream`, `Content-Length`). `ref` is een queryparameter omdat refs een `/` bevatten. Zelfde controle als bij verzenden (binnen de store, geen symlink-ontsnapping); onbekend of ontsnappend = `404`.
+- [x] `PayloadStore.store(folder, name, InputStream)` en `open(ref)` (streaming) naast `read`/`write`. De BO hoeft geen volume te delen met de orchestrator.
+- [x] Scripts: `e2e/bult_demo.sh <bestand> [content-type]` (upload, publish, status; `FILE_NAME=` voor de herkenbare naam) en `e2e/bult_download.sh <ref> <uit> [sha256]`.
+- Geverifieerd met de echte jars: upload/download van 3 MB en 5 MB identiek (cmp en SHA-256), foute SHA-256 geeft exit 1, onbekende ref en traversal geven 404.
+- **Opslagkeuze (nog open):** de store is nog niet uitgekristalliseerd; `PayloadStore` is een interface zodat een blob/S3-variant later een aparte implementatie kan zijn. Voor nu `${java.io.tmpdir}/ebms-payloads` in de pod; bestanden zijn weg bij het opnieuw aanmaken van de pod. **Aandachtspunt:** de Helm-chart staat op 2 replica's (HPA 2–5), waarbij een upload op de ene pod niet leesbaar is voor de andere; tot er een gedeelde opslag is, draait de orchestrator met één replica. De chart is bewust niet aangepast.
+- Nog open: opschoning/bewaartermijn, streamen bij verzenden (nu volledig in geheugen tot 25 MB), authenticatie (via ingress).
+
+## Ondertekende bijlagen (uitgaand) – december 2026
+- Achtergrond (capture Digipoort): één `ds:Signature` met twee `ds:Reference`s: `URI=""` (envelop, enveloped-signature + XPath + c14n) en `URI="cid:<id>"` zonder transforms met een `DigestValue` over de ruwe bytes van het MIME-deel. Nagerekend: SHA-256 over het tweede MIME-deel gelijk aan de `DigestValue`. `ref` en `size` worden niet ondertekend.
+- [x] Orchestrator stuurt per bijlage `{contentId, digestValue}` (base64-SHA-256, afgeleid van de eigen berekende hex) naar de crypto-service; de bytes gaan nooit naar de crypto-service.
+- [x] `SignRequest.attachmentDigests` (optioneel); `XmlSigningService.sign(..., attachmentDigests)` voegt per bijlage een `cid:`-reference toe en ondertekent `SignedInfo` met de meegegeven digests (Santuario zou anders zelf willen dereferencen). Zonder bijlagen is het pad ongewijzigd. Alleen SHA-256; anders een duidelijke fout.
+- [x] `OutboundMessageService`: bijlage + ondertekend profiel is toegestaan; bijlage + versleuteld profiel blijft `ATTACHMENTS_NOT_SUPPORTED`.
+- Getest: unit-test met `checkSignatureValue` (geldig met de echte bytes, ongeldig met andere bytes), integratietest (digest per Content-ID, partner krijgt identieke bytes).
+- Niet gedaan: inkomend ondertekend met bijlage (nog `NotSupported`); niet getest met de echte crypto-service-keystore of een echte ILT-ontvanger.
+
+## Bestandsnamen van bijlagen – december 2026
+- Aanleiding: in de UI en verwerking moeten herkenbare namen zichtbaar zijn. Bij Digipoort staat de naam niet in de MIME-headers maar in de payload (`<berichtInhoud><bestandsnaam>18014093-20261207155114.xbrl</bestandsnaam>` in `afleverRequest`); het `.xbrl`-bestand zelf zit als base64 in `<inhoud>`.
+- [x] Flyway `V9__add_attachment_file_name.sql`: nullable kolom `ebms_attachment.file_name` (V8 ongewijzigd).
+- [x] Bron van de naam, in volgorde: `fileName` uit de BO (`attachments[]`) of `X-Filename` bij de upload; `Content-Disposition: filename` of `name` in het `Content-Type` (inkomend); terugval op `<bestandsnaam>` in een XML-payload (`AttachmentNames.fromXmlPayload`, stopt bij het eerste element, DTD/entities uit). Zonder naam blijft het veld leeg.
+- [x] `AttachmentNames.sanitize`: paden en stuurtekens eraf, max 255 tekens. De naam is alleen informatief en wordt nooit als pad gebruikt; op schijf blijft `inbound_<id>/<index>-<sha12>` of `upload/<uuid>`.
+- [x] `GET /api/admin/messages/{messageId}/attachments`; `PayloadAttachment.fileName` ook in het AMQP-bericht; sectie "Bijlagen" in de detailweergave van het dashboard (naam, type, grootte, korte SHA-256, downloadlink).
+- Bewust niet gedaan: `Content-Disposition` op de uitgaande MIME-delen (het ebMS-bericht blijft gelijk aan de Digipoort-capture).
+- Geverifieerd met de echte jars: afleverRequest van 2,9 MB, naam afgeleid uit de XML, zichtbaar in de admin-API en in `ebms_attachment`; inkomend multipart met dezelfde naam; download identiek. Het dashboard is niet in een browser bekeken.
+

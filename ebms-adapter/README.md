@@ -185,6 +185,7 @@ mvn clean package -P fast
 
 ### ebms-orchestrator (postgres-orchestrator:5433)
 - `ebms_message` – bericht-state en lifecycle (Reliable Messaging)
+- `ebms_attachment` – bijlagen per bericht (Content-ID, type, grootte, SHA-256, bestandsnaam, verwijzing naar de payload-store)
 
 ### cpa-service (postgres-cpa:5434)
 - `collaboration_protocol_agreement` – CPA-documenten (XML)
@@ -198,17 +199,11 @@ mvn clean package -P fast
 
 ---
 
-## Faseroadmap
+## Roadmap
 
-| Fase | Inhoud                                                                 | Status  |
-|------|------------------------------------------------------------------------|---------|
-| 1    | Maven multi-module structuur + Docker Compose + database-schema's      | ✅ Gereed |
-| 2    | ebXML DTO's, CPA-domeinmodel, AMQP-berichtmodellen, OIN-validatie      | Gepland |
-| 3    | SOAP endpoint implementatie (Apache CXF), CPA-REST API                 | Gepland |
-| 4    | XML-DSig ondertekening/verificatie (Santuario + Bouncy Castle)         | Gepland |
-| 5    | XML-Enc encryptie/decryptie, KeyStore-beheer                           | Gepland |
-| 6    | Reliable Messaging (ACK, retry, duplicate suppression)                 | Gepland |
-| 7    | auditor-service, Kubernetes manifesten, mTLS Ingress                   | Gepland |
+De actuele stand (gerealiseerd, lopend en backlog, inclusief beheer-UI, bijlagen en payload-opslag) staat in
+[ROADMAP.md](ROADMAP.md). De fasen 1 t/m 5 en de releases 1.0 en 1.1 zijn gereed; de historie per wijziging
+staat in [../memory/PRD.md](../memory/PRD.md).
 
 ---
 
