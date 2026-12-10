@@ -1,10 +1,13 @@
 package nl.logius.ebms.orchestrator.dto;
 
+import nl.logius.ebms.common.model.amqp.PayloadAttachment;
 import nl.logius.ebms.orchestrator.entity.EbmsMessageEntity;
 import nl.logius.ebms.orchestrator.entity.MessageDirection;
 import nl.logius.ebms.orchestrator.entity.MessageStatus;
 
 import java.time.Instant;
+import java.util.List;
+import java.util.Objects;
 import java.util.UUID;
 
 /**
@@ -33,9 +36,16 @@ public record MessageDto(
     String errorMessage,
     int duplicateCount,
     Instant lastDuplicateAt,
-    String targetQueue
+    String targetQueue,
+    int attachmentCount,
+    List<String> attachmentFileNames
 ) {
     public static MessageDto from(EbmsMessageEntity e) {
+        return from(e, List.of());
+    }
+
+    /** Met de bijlagen van het bericht: aantal en de bekende bestandsnamen (voor de berichtenlijst). */
+    public static MessageDto from(EbmsMessageEntity e, List<PayloadAttachment> attachments) {
         return new MessageDto(
             e.getId(),
             e.getMessageId(),
@@ -58,7 +68,9 @@ public record MessageDto(
             e.getErrorMessage(),
             e.getDuplicateCount(),
             e.getLastDuplicateAt(),
-            e.getTargetQueue()
+            e.getTargetQueue(),
+            attachments.size(),
+            attachments.stream().map(PayloadAttachment::getFileName).filter(Objects::nonNull).toList()
         );
     }
 }

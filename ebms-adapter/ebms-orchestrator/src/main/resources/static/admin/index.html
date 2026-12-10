@@ -32,7 +32,7 @@
   </header>
 
   <!-- ══════════════════════════ TAB 1: BERICHTEN ══════════════════════════ -->
-  <main id="tabBerichten" class="p-6 max-w-7xl mx-auto">
+  <main id="tabBerichten" class="p-6 max-w-[1700px] mx-auto">
     <div class="flex flex-col gap-3 mb-3 lg:flex-row lg:items-center lg:justify-between">
       <div class="flex flex-wrap items-center gap-2" data-testid="message-filters">
         <button type="button" data-message-filter="ALL"
@@ -46,7 +46,7 @@
       </div>
       <div class="flex flex-col gap-2 sm:flex-row sm:items-center">
         <input id="messageSearchInput" data-testid="message-search-input" type="search"
-          placeholder="Zoek Message ID, Conversation ID of Party ID"
+          placeholder="Zoek Message ID, Conversation ID, Party ID, service/action of bestandsnaam"
           class="w-full sm:w-80 bg-slate-950 border border-slate-700 rounded-md px-3 py-1.5 text-sm placeholder-slate-600 focus:outline-none focus:border-emerald-500" />
         <span id="autoRefreshStatus" class="text-slate-500 text-xs whitespace-nowrap">auto-refresh 10s</span>
       <button id="refreshBtn" data-testid="refresh-button"
@@ -56,13 +56,15 @@
       </div>
     </div>
 
-    <div class="rounded-lg border border-slate-800 overflow-hidden">
+    <div class="rounded-lg border border-slate-800 overflow-x-auto">
       <table class="w-full text-sm">
         <thead class="bg-slate-900 text-slate-400 text-xs uppercase tracking-wide">
           <tr>
             <th class="text-left px-4 py-3">Message ID</th>
             <th class="text-left px-4 py-3">Conversation</th>
             <th class="text-left px-4 py-3">From → To</th>
+            <th class="text-left px-4 py-3">Service / Action</th>
+            <th class="text-left px-4 py-3">Bijlagen</th>
             <th class="text-left px-4 py-3" data-sort-header="direction">
               <button type="button" class="flex items-center gap-1 hover:text-slate-200" data-sort-key="direction">Dir <span data-sort-indicator="direction">↕</span></button>
             </th>
@@ -76,7 +78,7 @@
           </tr>
         </thead>
         <tbody id="messageRows" data-testid="message-rows" class="divide-y divide-slate-800">
-          <tr><td colspan="7" class="px-4 py-8 text-center text-slate-500">Laden...</td></tr>
+          <tr><td colspan="9" class="px-4 py-8 text-center text-slate-500">Laden...</td></tr>
         </tbody>
       </table>
     </div>
@@ -301,7 +303,7 @@
         applyMessageView();
       } catch (err) {
         document.getElementById('messageRows').innerHTML =
-          `<tr><td colspan="7" class="px-4 py-8 text-center text-red-400" data-testid="load-error">Kon berichten niet laden: ${err.message}</td></tr>`;
+          `<tr><td colspan="9" class="px-4 py-8 text-center text-red-400" data-testid="load-error">Kon berichten niet laden: ${err.message}</td></tr>`;
       }
     }
 
@@ -317,6 +319,9 @@
           message.conversationId,
           message.fromPartyId,
           message.toPartyId,
+          message.service,
+          message.action,
+          ...(message.attachmentFileNames || []),
         ].some((value) => String(value || '').toLowerCase().includes(searchTerm));
         return matchesFilter && matchesSearch;
       });
@@ -339,10 +344,26 @@
       renderPageInfo();
     }
 
+    function attachmentCell(m) {
+      const count = m.attachmentCount || 0;
+      if (!count) return '<span class="text-slate-600">-</span>';
+      const names = m.attachmentFileNames || [];
+      const first = names[0] || '(naam onbekend)';
+      const more = count > 1 ? ` <span class="text-slate-500">+${count - 1}</span>` : '';
+      const title = names.length ? names.join(', ') : `${count} bijlage(n)`;
+      return `<div class="flex items-center gap-1 whitespace-nowrap" title="${escapeHtml(title)}">📎 <span class="text-slate-300 truncate max-w-[150px]">${escapeHtml(first)}</span>${more}</div>`;
+    }
+
+    function errorHint(m) {
+      if (!m.errorMessage) return '';
+      const text = m.errorMessage.length > 70 ? `${m.errorMessage.slice(0, 70)}…` : m.errorMessage;
+      return `<div class="text-xs text-red-400 mt-1 max-w-[260px] break-words" data-testid="message-error" title="${escapeHtml(m.errorMessage)}">${escapeHtml(text)}</div>`;
+    }
+
     function renderRows(rows) {
       const tbody = document.getElementById('messageRows');
       if (!rows.length) {
-        tbody.innerHTML = `<tr><td colspan="7" class="px-4 py-8 text-center text-slate-500">Geen berichten gevonden</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="9" class="px-4 py-8 text-center text-slate-500">Geen berichten gevonden</td></tr>`;
         return;
       }
       tbody.innerHTML = rows.map((m, idx) => `
@@ -350,8 +371,13 @@
           <td class="px-4 py-3 text-slate-300 truncate max-w-[220px]" title="${escapeHtml(m.messageId)}">${escapeHtml(m.messageId)}</td>
           <td class="px-4 py-3 text-slate-400 truncate max-w-[160px]" title="${escapeHtml(m.conversationId)}">${escapeHtml(m.conversationId)}</td>
           <td class="px-4 py-3 text-slate-400">${escapeHtml(m.fromPartyId)} → ${escapeHtml(m.toPartyId)}</td>
+          <td class="px-4 py-3 text-slate-400 max-w-[220px]" title="${escapeHtml(m.service)}">
+            <div class="text-slate-200 truncate">${escapeHtml(m.action || '-')}</div>
+            <div class="text-xs text-slate-500 truncate">${escapeHtml(m.service || '')}</div>
+          </td>
+          <td class="px-4 py-3 text-slate-400 max-w-[200px]" data-testid="message-attachments">${attachmentCell(m)}</td>
           <td class="px-4 py-3 text-slate-500">${escapeHtml(m.direction)}</td>
-          <td class="px-4 py-3">${statusBadge(m.status)}</td>
+          <td class="px-4 py-3">${statusBadge(m.status)}${errorHint(m)}</td>
           <td class="px-4 py-3 text-slate-500">${m.retryCount}</td>
           <td class="px-4 py-3 text-slate-500 whitespace-nowrap">${fmtTime(m.timestamp)}</td>
         </tr>

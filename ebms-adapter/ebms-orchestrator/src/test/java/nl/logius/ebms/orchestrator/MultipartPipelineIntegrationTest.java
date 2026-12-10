@@ -341,6 +341,21 @@ class MultipartPipelineIntegrationTest {
             HttpResponse.BodyHandlers.ofString());
         assertThat(api.statusCode()).isEqualTo(200);
         assertThat(api.body()).contains("18014093-2026.xbrl");
+
+        // De berichtenlijst bevat aantal en namen, zonder per bericht een extra query
+        HttpResponse<String> list = HttpClient.newHttpClient().send(HttpRequest.newBuilder(
+            URI.create("http://localhost:" + port + "/api/admin/messages?direction=INBOUND&size=200")).build(),
+            HttpResponse.BodyHandlers.ofString());
+        com.fasterxml.jackson.databind.JsonNode row = null;
+        for (com.fasterxml.jackson.databind.JsonNode node : objectMapper.readTree(list.body()).get("content")) {
+            if ("mp-in-names".equals(node.get("messageId").asText())) {
+                row = node;
+            }
+        }
+        assertThat(row).isNotNull();
+        assertThat(row.get("attachmentCount").asInt()).isEqualTo(2);
+        assertThat(row.get("attachmentFileNames")).hasSize(1);
+        assertThat(row.get("attachmentFileNames").get(0).asText()).isEqualTo("18014093-2026.xbrl");
     }
 
     @Test

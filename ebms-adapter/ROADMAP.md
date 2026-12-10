@@ -32,20 +32,20 @@ Bijgewerkt: 10 december 2026.
 ## 2. Beheer-UI (admin-dashboard)
 
 Wat de UI nu laat zien: berichtenlijst (filters Alle/Inbound/Outbound/Failed, zoeken, sorteren,
-automatisch verversen, nieuwste 100), details met raw SOAP, CPA-beheer, eigen identiteit,
-connectiviteitsping en bijlagen per bericht.
+automatisch verversen, nieuwste 100), per bericht service/action, bijlagen (naam) en foutreden in de lijst,
+details met raw SOAP en bijlagen, CPA-beheer, eigen identiteit en connectiviteitsping.
 
 | # | Item | Status | Opmerking |
 |---|---|---|---|
-| U1 | Service en action in de berichtenlijst | 💬 | Alleen in de details zichtbaar |
-| U2 | Bijlage-indicatie en zoeken op bestandsnaam | 💬 | Volgt uit V9; kleine API-uitbreiding |
-| U3 | Foutreden in de lijst | 💬 | Nu alleen in de details |
-| U4 | Server-side filter op `conversationId` (P1, geparkeerd) | ⏳ | Zoeken werkt nu alleen op de eerste geladen pagina. Gepagineerde query op index `conversation_id` |
-| U5 | Filters op status, datum en `conversationId` server-side | 💬 | Past bij U4; los van de beperking tot 100 berichten |
+| U1 | Service en action in de berichtenlijst | ✅ | Eigen kolom; ook doorzoekbaar |
+| U2 | Bijlage-indicatie en zoeken op bestandsnaam | ✅ | Kolom Bijlagen (📎, eerste naam, aantal); `attachmentCount` en `attachmentFileNames` in de lijst-API, per pagina in één query |
+| U3 | Foutreden in de lijst | ✅ | Ingekorte reden onder de status, volledig bij hover en in de details |
+| U4 | Server-side filter op `conversationId` (P1, geparkeerd) | ⏳ | Bewust uitgesteld tot de orchestrator-proxy (U9). Zoeken werkt nu alleen op de eerste geladen 100. Gepagineerde query op index `conversation_id` |
+| U5 | Filters op status, datum en `conversationId` server-side | ⏳ | Uitgesteld samen met U4 en U9 |
 | U6 | `duplicateCount`, `targetQueue` tonen; statusfilters DELIVERED/SENT/PROCESSED/DUPLICATE | 💬 | Velden zitten al in de API |
 | U7 | Doorklikken door de berichtketen (`refToMessageId`) | 💬 | |
 | U8 | Opnieuw verzenden en inzicht in de DLQ | 💬 | Vraagt een ontwerpkeuze (zelfde `messageId`, idempotentie) en backend-werk |
-| U9 | CPA-API's vanuit de UI via de orchestrator laten lopen | ⏳ | Eerder genoemd ("later"); nog niet in het PRD vastgelegd |
+| U9 | CPA-API's vanuit de UI via de orchestrator laten lopen | ⏳ | Eerder genoemd ("later"). Hier hangen de server-side filters (U4, U5) aan |
 | U10 | Oude velden `payloadRef` en `payloadContentType` in de details | 💬 | Horen bij het oude single-payloadformaat; bijlagen zijn leidend |
 
 ---
@@ -118,5 +118,5 @@ Besluit: de store is nog niet uitgekristalliseerd. `PayloadStore` is een interfa
 | 1–5 | Structuur, modellen, SOAP/CPA, XML-DSig/Enc, Reliable Messaging, E2E, Helm | ✅ |
 | Release 1.0 / 1.1 | Go-live, mTLS, anti-spoofing, watchdog | ✅ |
 | Bijlagen en payload-API | Multipart, upload/download, ondertekend uitgaand, bestandsnamen | ✅ (inkomend ondertekend: B1) |
-| Beheer-UI vervolg | U1–U10 | 💬 |
+| Beheer-UI vervolg | U1–U3 gereed; U4/U5 wachten op de proxy (U9); U6–U8, U10 open | 🔶 |
 | Productie-klaar | Secties 4 en 5 | ⏳ |

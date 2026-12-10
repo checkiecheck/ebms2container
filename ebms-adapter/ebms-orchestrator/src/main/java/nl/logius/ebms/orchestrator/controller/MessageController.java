@@ -18,6 +18,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
+import java.util.Map;
 
 /**
  * Read-only REST API voor de admin message-monitor (single-page dashboard onder
@@ -45,7 +46,9 @@ public class MessageController {
         Page<EbmsMessageEntity> page = direction != null
             ? messageRepository.findByDirection(direction, pageable)
             : messageRepository.findAll(pageable);
-        return page.map(MessageDto::from);
+        Map<String, List<PayloadAttachment>> attachments = attachmentService.findForMessages(
+            page.getContent().stream().map(EbmsMessageEntity::getMessageId).toList());
+        return page.map(entity -> MessageDto.from(entity, attachments.getOrDefault(entity.getMessageId(), List.of())));
     }
 
     /**

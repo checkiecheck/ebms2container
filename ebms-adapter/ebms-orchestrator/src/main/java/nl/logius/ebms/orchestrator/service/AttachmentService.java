@@ -17,9 +17,12 @@ import org.springframework.transaction.annotation.Transactional;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashSet;
 import java.util.HexFormat;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
@@ -117,6 +120,22 @@ public class AttachmentService {
                 .contentType(entity.getContentType()).ref(entity.getRef())
                 .size(entity.getSizeBytes()).sha256(entity.getSha256()).fileName(entity.getFileName()).build())
             .toList();
+    }
+
+    /** Bijlagen van meerdere berichten in één query (voor de berichtenlijst); berichten zonder bijlagen ontbreken. */
+    @Transactional(readOnly = true)
+    public Map<String, List<PayloadAttachment>> findForMessages(Collection<String> messageIds) {
+        if (messageIds.isEmpty()) {
+            return Map.of();
+        }
+        Map<String, List<PayloadAttachment>> byMessage = new LinkedHashMap<>();
+        for (EbmsAttachmentEntity entity : repository.findByMessageIdInOrderByMessageIdAscPartIndexAsc(messageIds)) {
+            byMessage.computeIfAbsent(entity.getMessageId(), id -> new ArrayList<>())
+                .add(PayloadAttachment.builder().contentId(entity.getContentId())
+                    .contentType(entity.getContentType()).ref(entity.getRef())
+                    .size(entity.getSizeBytes()).sha256(entity.getSha256()).fileName(entity.getFileName()).build());
+        }
+        return byMessage;
     }
 
     private void persist(String messageId, List<PayloadAttachment> attachments) {
