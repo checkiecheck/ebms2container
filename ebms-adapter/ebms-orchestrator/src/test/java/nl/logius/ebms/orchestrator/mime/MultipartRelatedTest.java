@@ -15,6 +15,21 @@ class MultipartRelatedTest {
     private static final String ENVELOPE = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Envelope>caf\u00e9</Envelope>";
 
     @Test
+    void parse_readsFileNameFromContentDispositionOrContentTypeName() {
+        String body = "--b\r\nContent-Type: text/xml\r\nContent-ID: <root@t>\r\n\r\n<a/>\r\n"
+            + "--b\r\nContent-Type: application/pdf\r\nContent-ID: <p1@t>\r\n"
+            + "Content-Disposition: attachment; filename=\"../rapport.pdf\"\r\n\r\nPDF\r\n"
+            + "--b\r\nContent-Type: application/xml; name=\"data.xbrl\"\r\nContent-ID: <p2@t>\r\n\r\nX\r\n"
+            + "--b\r\nContent-Type: application/octet-stream\r\nContent-ID: <p3@t>\r\n\r\nY\r\n--b--\r\n";
+
+        MultipartRelated.Parsed parsed = MultipartRelated.parse(body.getBytes(StandardCharsets.ISO_8859_1),
+            "multipart/related; type=\"text/xml\"; boundary=\"b\"; start=\"<root@t>\"");
+
+        assertThat(parsed.attachments()).extracting(MimePart::fileName)
+            .containsExactly("rapport.pdf", "data.xbrl", null);
+    }
+
+    @Test
     void write_producesEbmsConformantPackage() {
         MultipartRelated.Package pkg = MultipartRelated.write(ENVELOPE, "root@test",
             List.of(new MimePart("pdf-1@test", "application/pdf", new byte[] {1, 2, 3})));

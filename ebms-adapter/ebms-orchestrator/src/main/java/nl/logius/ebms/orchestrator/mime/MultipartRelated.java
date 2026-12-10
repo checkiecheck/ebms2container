@@ -165,6 +165,7 @@ public final class MultipartRelated {
         String contentId = null;
         String contentType = null;
         String encoding = null;
+        String disposition = null;
         for (String line : unfold(headers)) {
             int colon = line.indexOf(':');
             if (colon <= 0) {
@@ -176,6 +177,7 @@ public final class MultipartRelated {
                 case "content-id" -> contentId = stripBrackets(value);
                 case "content-type" -> contentType = value;
                 case "content-transfer-encoding" -> encoding = value.toLowerCase(Locale.ROOT);
+                case "content-disposition" -> disposition = value;
                 default -> { }
             }
         }
@@ -189,7 +191,12 @@ public final class MultipartRelated {
                 throw mimeProblem("Content-Transfer-Encoding niet ondersteund: " + encoding);
             }
         }
-        return new MimePart(contentId, contentType == null ? "application/octet-stream" : contentType, content);
+        String fileName = parameter(disposition, "filename");
+        if (fileName == null) {
+            fileName = parameter(contentType, "name");
+        }
+        return new MimePart(contentId, contentType == null ? "application/octet-stream" : contentType, content,
+            AttachmentNames.sanitize(fileName));
     }
 
     private static List<String> unfold(String headers) {

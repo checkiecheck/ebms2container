@@ -9,10 +9,15 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.web.PageableDefault;
+import nl.logius.ebms.common.model.amqp.PayloadAttachment;
+import nl.logius.ebms.orchestrator.service.AttachmentService;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+
+import java.util.List;
 
 /**
  * Read-only REST API voor de admin message-monitor (single-page dashboard onder
@@ -24,6 +29,7 @@ import org.springframework.web.bind.annotation.RestController;
 public class MessageController {
 
     private final EbmsMessageRepository messageRepository;
+    private final AttachmentService attachmentService;
 
     /**
      * Geeft de verwerkte berichten terug, gepagineerd en gesorteerd op timestamp (nieuwste eerst).
@@ -40,5 +46,14 @@ public class MessageController {
             ? messageRepository.findByDirection(direction, pageable)
             : messageRepository.findAll(pageable);
         return page.map(MessageDto::from);
+    }
+
+    /**
+     * Bijlagen van een bericht (herkenbare bestandsnaam, type, grootte, SHA-256 en {@code ref} voor
+     * {@code GET /api/payloads?ref=...}). Leeg als het bericht geen bijlagen heeft.
+     */
+    @GetMapping("/{messageId}/attachments")
+    public List<PayloadAttachment> getAttachments(@PathVariable String messageId) {
+        return attachmentService.find(messageId);
     }
 }

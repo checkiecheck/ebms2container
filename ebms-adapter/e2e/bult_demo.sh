@@ -5,7 +5,8 @@
 #   2. publish op ebms.exchange/outbound -> JSON-bericht met header + bijlage-verwijzing
 #   3. status volgen via /api/admin/messages
 #
-# Gebruik:  e2e/bult_demo.sh <bestand> [content-type]
+# Gebruik:  [FILE_NAME=<naam>] e2e/bult_demo.sh <bestand> [content-type]
+# FILE_NAME is de herkenbare naam in de admin-UI; zonder wordt <bestandsnaam> uit een XML-payload afgeleid.
 # Vereist:  curl, jq. Een draaiende stack met een actieve CPA (zie run_e2e.py voor een lokale opzet).
 #
 # Stap 2 gebruikt de RabbitMQ management-API zodat het script geen AMQP-client nodig heeft;
@@ -33,8 +34,10 @@ WAIT_SECONDS="${WAIT_SECONDS:-30}"
 [ -f "$FILE" ] || { echo "bestand niet gevonden: $FILE" >&2; exit 1; }
 
 echo "1. upload $FILE ($(stat -c %s "$FILE") bytes)"
+name_header=()
+[ -z "${FILE_NAME:-}" ] || name_header=(-H "X-Filename: $FILE_NAME")
 upload=$(curl -fsS -X POST "$ORCH/api/payloads" \
-  -H "Content-Type: $CONTENT_TYPE" --data-binary @"$FILE")
+  -H "Content-Type: $CONTENT_TYPE" ${name_header[@]+"${name_header[@]}"} --data-binary @"$FILE")
 echo "   $upload"
 
 MESSAGE_ID="$(cat /proc/sys/kernel/random/uuid)@bult"

@@ -7,7 +7,11 @@ import java.util.Locale;
 /**
  * Eén MIME-deel van een ebMS2-bericht. {@code contentId} is zonder {@code <>}.
  */
-public record MimePart(String contentId, String contentType, byte[] content) {
+public record MimePart(String contentId, String contentType, byte[] content, String fileName) {
+
+    public MimePart(String contentId, String contentType, byte[] content) {
+        this(contentId, contentType, content, null);
+    }
 
     /** De inhoud als tekst, met het charset uit het Content-Type (standaard UTF-8). */
     public String text() {

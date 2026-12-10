@@ -39,6 +39,10 @@ class PayloadControllerTest {
             .andExpect(jsonPath("$.sha256").value(org.hamcrest.Matchers.hasLength(64)));
 
         assertThat(root.resolve("upload")).isDirectory();
+
+        mvc(1024).perform(post("/api/payloads").header("X-Filename", "../map/18014093.xbrl").content(body))
+            .andExpect(jsonPath("$.fileName").value("18014093.xbrl"));
+        mvc(1024).perform(post("/api/payloads").content(body)).andExpect(jsonPath("$.fileName").doesNotExist());
     }
 
     @Test

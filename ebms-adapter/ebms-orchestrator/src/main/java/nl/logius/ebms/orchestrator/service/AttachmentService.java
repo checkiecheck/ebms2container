@@ -4,6 +4,7 @@ import lombok.RequiredArgsConstructor;
 import nl.logius.ebms.common.exception.EbmsException;
 import nl.logius.ebms.common.model.amqp.PayloadAttachment;
 import nl.logius.ebms.orchestrator.entity.EbmsAttachmentEntity;
+import nl.logius.ebms.orchestrator.mime.AttachmentNames;
 import nl.logius.ebms.orchestrator.mime.MimePart;
 import nl.logius.ebms.orchestrator.mime.MultipartRelated;
 import nl.logius.ebms.orchestrator.payload.PayloadStore;
@@ -68,10 +69,14 @@ public class AttachmentService {
             }
             String contentType = attachment.getContentType() == null || attachment.getContentType().isBlank()
                 ? "application/octet-stream" : attachment.getContentType();
+            String fileName = AttachmentNames.sanitize(attachment.getFileName());
+            if (fileName == null) {
+                fileName = AttachmentNames.fromXmlPayload(contentType, bytes);
+            }
             loaded.add(new Loaded(
                 PayloadAttachment.builder().contentId(contentId).contentType(contentType)
-                    .ref(attachment.getRef()).size((long) bytes.length).sha256(sha256).build(),
-                new MimePart(contentId, contentType, bytes)));
+                    .ref(attachment.getRef()).size((long) bytes.length).sha256(sha256).fileName(fileName).build(),
+                new MimePart(contentId, contentType, bytes, fileName)));
         }
         return loaded;
     }
@@ -90,8 +95,10 @@ public class AttachmentService {
             }
             String sha256 = sha256(part.content());
             String ref = payloadStore.write("inbound/" + messageId, i + "-" + sha256.substring(0, 12), part.content());
+            String fileName = part.fileName() != null
+                ? part.fileName() : AttachmentNames.fromXmlPayload(part.contentType(), part.content());
             stored.add(PayloadAttachment.builder().contentId(part.contentId()).contentType(part.contentType())
-                .ref(ref).size((long) part.content().length).sha256(sha256).build());
+                .ref(ref).size((long) part.content().length).sha256(sha256).fileName(fileName).build());
         }
         persist(messageId, stored);
         return stored;
@@ -108,7 +115,7 @@ public class AttachmentService {
         return repository.findByMessageIdOrderByPartIndex(messageId).stream()
             .map(entity -> PayloadAttachment.builder().contentId(entity.getContentId())
                 .contentType(entity.getContentType()).ref(entity.getRef())
-                .size(entity.getSizeBytes()).sha256(entity.getSha256()).build())
+                .size(entity.getSizeBytes()).sha256(entity.getSha256()).fileName(entity.getFileName()).build())
             .toList();
     }
 
@@ -120,7 +127,7 @@ public class AttachmentService {
             PayloadAttachment a = attachments.get(i);
             rows.add(EbmsAttachmentEntity.builder().messageId(messageId).partIndex(i)
                 .contentId(a.getContentId()).contentType(a.getContentType()).sizeBytes(a.getSize())
-                .sha256(a.getSha256()).ref(a.getRef()).build());
+                .sha256(a.getSha256()).ref(a.getRef()).fileName(a.getFileName()).build());
         }
         repository.saveAll(rows);
     }

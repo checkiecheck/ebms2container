@@ -420,12 +420,43 @@
             <dt class="text-slate-500">${escapeHtml(k)}</dt><dd class="text-slate-200 break-all">${escapeHtml(v)}</dd>
           `).join('')}
         </dl>
+        <div data-testid="attachments">
+          <p class="text-slate-500 mb-1 mt-3">Bijlagen</p>
+          <div id="attachmentsBody" class="text-slate-400 text-xs">laden…</div>
+        </div>
         <div>
           <p class="text-slate-500 mb-1 mt-3">Raw SOAP XML</p>
           <pre class="bg-slate-950 border border-slate-800 rounded p-3 text-xs overflow-x-auto whitespace-pre-wrap break-all max-h-64" data-testid="raw-soap-xml">${escapeHtml(m.rawSoapXml || '-')}</pre>
         </div>
       `;
       document.getElementById('detailsModal').classList.remove('hidden');
+      loadAttachments(m.messageId);
+    }
+
+    function fmtBytes(n) {
+      if (n == null) return '-';
+      if (n < 1024) return `${n} B`;
+      if (n < 1048576) return `${(n / 1024).toFixed(1)} KB`;
+      return `${(n / 1048576).toFixed(1)} MB`;
+    }
+
+    async function loadAttachments(messageId) {
+      const target = document.getElementById('attachmentsBody');
+      try {
+        const res = await fetch(`${API_URL}/${encodeURIComponent(messageId)}/attachments`);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const list = await res.json();
+        if (!document.getElementById('attachmentsBody')) return;
+        target.innerHTML = list.length === 0 ? '-' : list.map((a) => `
+          <div class="border border-slate-800 rounded p-2 mb-1">
+            <div class="text-slate-200 break-all">${escapeHtml(a.fileName || '(naam onbekend)')}</div>
+            <div class="text-slate-500 break-all">${escapeHtml(a.contentType)} · ${fmtBytes(a.size)} · sha256 ${escapeHtml((a.sha256 || '').slice(0, 12))}…
+              · <a class="text-sky-400 underline" href="/api/payloads?ref=${encodeURIComponent(a.ref)}"
+                   download="${escapeHtml(a.fileName || 'bijlage')}">download</a></div>
+          </div>`).join('');
+      } catch (e) {
+        target.textContent = `Bijlagen niet beschikbaar (${e.message})`;
+      }
     }
 
     document.getElementById('closeModalBtn').onclick = () =>

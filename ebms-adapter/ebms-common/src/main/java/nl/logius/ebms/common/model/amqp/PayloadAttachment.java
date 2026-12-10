@@ -32,4 +32,9 @@ public class PayloadAttachment {
 
     /** Hex SHA-256 over de ruwe bytes; bij verzenden optioneel (wordt dan gecontroleerd). */
     private String sha256;
+    /**
+     * Herkenbare bestandsnaam, alleen informatief (beheer/weergave). Uitgaand optioneel: ontbreekt die, dan
+     * wordt hij zo mogelijk afgeleid uit de payload. Wordt nooit als pad in de payload-store gebruikt.
+     */
+    private String fileName;
 }

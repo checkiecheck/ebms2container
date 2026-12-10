@@ -48,4 +48,7 @@ public class EbmsAttachmentEntity {
 
     @Column(name = "ref", nullable = false, length = 500)
     private String ref;
+
+    @Column(name = "file_name", length = 255)
+    private String fileName;
 }

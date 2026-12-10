@@ -4,6 +4,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import lombok.RequiredArgsConstructor;
 import nl.logius.ebms.common.exception.EbmsException;
 import nl.logius.ebms.orchestrator.dto.PayloadUploadResponse;
+import nl.logius.ebms.orchestrator.mime.AttachmentNames;
 import nl.logius.ebms.orchestrator.payload.PayloadContent;
 import nl.logius.ebms.orchestrator.payload.PayloadStore;
 import nl.logius.ebms.orchestrator.payload.StoredPayload;
@@ -62,7 +63,8 @@ public class PayloadController {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Lege payload");
         }
         return ResponseEntity.status(HttpStatus.CREATED)
-            .body(new PayloadUploadResponse(stored.ref(), contentType, stored.size(), stored.sha256()));
+            .body(new PayloadUploadResponse(stored.ref(), contentType, stored.size(), stored.sha256(),
+                AttachmentNames.sanitize(request.getHeader("X-Filename"))));
     }
 
     /**

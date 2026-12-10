@@ -239,6 +239,26 @@ class MultipartPipelineIntegrationTest {
     }
 
     @Test
+    @DisplayName("Uitgaand: bestandsnaam uit de BO wordt bewaard; zonder naam wordt <bestandsnaam> uit de XML afgeleid")
+    void outbound_fileNameIsDeclaredOrDerivedFromPayload() throws Exception {
+        String service = "urn:test:service:out-names";
+        stubOutboundRoute(service, "osb-be", false);
+        Files.createDirectories(STORE.resolve("out"));
+        Files.write(STORE.resolve("out/a.bin"), new byte[] {1, 2, 3});
+        Files.writeString(STORE.resolve("out/aflever.xml"),
+            "<afleverRequest><berichtInhoud><bestandsnaam>18014093-2026.xbrl</bestandsnaam></berichtInhoud></afleverRequest>");
+
+        publishOutbound("mp-out-names", service, List.of(
+            PayloadAttachment.builder().contentType("application/octet-stream").ref("out/a.bin")
+                .fileName("../mijn rapport.pdf").build(),
+            PayloadAttachment.builder().contentType("text/xml; charset=UTF-8").ref("out/aflever.xml").build()));
+
+        awaitOutboundStatus("mp-out-names", MessageStatus.DELIVERED);
+        assertThat(attachmentService.find("mp-out-names")).extracting(PayloadAttachment::getFileName)
+            .containsExactly("mijn rapport.pdf", "18014093-2026.xbrl");
+    }
+
+    @Test
     @DisplayName("Uitgaand: ontbrekende of gemanipuleerde payload geeft FAILED met duidelijke code, niets verstuurd")
     void outbound_missingOrTamperedPayload_failsWithoutSending() throws Exception {
         String service = "urn:test:service:out-bad";
@@ -295,6 +315,32 @@ class MultipartPipelineIntegrationTest {
         assertThat(messageRepository.findByMessageIdAndDirection("mp-in-1", MessageDirection.INBOUND)
             .orElseThrow().getStatus()).isEqualTo(MessageStatus.DELIVERED);
         assertThat(attachmentService.find("mp-in-1")).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("Inkomend: <bestandsnaam> uit de XML wordt bewaard en is via de admin-API op te vragen; zonder naam blijft het veld leeg")
+    void inbound_fileNameIsStoredAndExposedViaAdminApi() throws Exception {
+        String service = "urn:test:service:in-names";
+        String cidXml = "aflever@partner.example";
+        String cidPdf = "pdf@partner.example";
+        byte[] aflever = ("<afleverRequest><berichtInhoud><bestandsnaam>18014093-2026.xbrl</bestandsnaam>"
+            + "<inhoud>AAAA</inhoud></berichtInhoud></afleverRequest>").getBytes(StandardCharsets.UTF_8);
+        String envelope = envelope("mp-in-names", service, List.of(cidXml, cidPdf), false);
+
+        HttpResponse<String> response = post(MultipartRelated.write(envelope, "root@partner.example", List.of(
+            new MimePart(cidXml, "text/xml; charset=UTF-8", aflever),
+            new MimePart(cidPdf, "application/pdf", new byte[] {1, 2}))), PARTNER);
+
+        assertThat(response.statusCode()).isEqualTo(200);
+        Message queued = rabbitTemplate.receive(InboundQueueRegistry.queueName(service), 10_000);
+        assertThat(queued).isNotNull();
+        assertThat(attachmentService.find("mp-in-names")).extracting(PayloadAttachment::getFileName)
+            .containsExactly("18014093-2026.xbrl", null);
+        HttpResponse<String> api = HttpClient.newHttpClient().send(HttpRequest.newBuilder(
+            URI.create("http://localhost:" + port + "/api/admin/messages/mp-in-names/attachments")).build(),
+            HttpResponse.BodyHandlers.ofString());
+        assertThat(api.statusCode()).isEqualTo(200);
+        assertThat(api.body()).contains("18014093-2026.xbrl");
     }
 
     @Test
